@@ -34,9 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
-import com.google.firebase.auth.FirebaseAuth
 
 // ---------- Data ----------
 val Palette = listOf(0xFF000000, 0xFFFFFFFF, 0xFFFF3B7F, 0xFFFFC53D, 0xFF3DDC84, 0xFF3D8BFF, 0xFFA855F7, 0xFFFF7A3D).map { it.toInt() }
@@ -129,123 +127,9 @@ fun PBtn(text: String, modifier: Modifier = Modifier, filled: Boolean = true, on
 @Composable fun H(t: String) = Text(t.uppercase(), fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
 @Composable fun T(t: String, s: Int = 13, c: Color = Color.Unspecified) = Text(t, fontFamily = Mono, fontSize = s.sp, color = c)
 
-// ---------- Auth Page (Firebase Authentication) ----------
-@Composable
-fun AuthPage(onLoggedIn: () -> Unit) {
-    var isSignUp by remember { mutableStateOf(false) }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painterResource(R.drawable.logo),
-                contentDescription = "Pixit",
-                modifier = Modifier.height(48.dp),
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onBackground),
-                contentScale = ContentScale.Fit
-            )
-            Spacer(Modifier.height(8.dp))
-            T(if (isSignUp) "Welcome to Pixel World" else "Welcome back to Pixel world!", 14, Pink)
-            Spacer(Modifier.height(32.dp))
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { T("Email") },
-                singleLine = true,
-                shape = androidx.compose.ui.graphics.RectangleShape
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { T("Password") },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                shape = androidx.compose.ui.graphics.RectangleShape
-            )
-
-            if (error != null) {
-                Spacer(Modifier.height(8.dp))
-                T(error!!, 12, Color.Red)
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            PBtn(
-                text = if (loading) "PLEASE WAIT..." else if (isSignUp) "SIGN UP" else "LOG IN",
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (email.isBlank() || password.isBlank()) {
-                    error = "Please fill in all fields"
-                    return@PBtn
-                }
-                loading = true
-                error = null
-                coroutineScope.launch {
-                    try {
-                        val auth = FirebaseAuth.getInstance()
-                        if (isSignUp) {
-                            auth.createUserWithEmailAndPassword(email, password).await()
-                        } else {
-                            auth.signInWithEmailAndPassword(email, password).await()
-                        }
-                        onLoggedIn()
-                    } catch (e: Exception) {
-                        error = e.localizedMessage ?: "Authentication failed"
-                    } finally {
-                        loading = false
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                T(if (isSignUp) "Already have an account? " else "Don't have an account? ", 12)
-                Text(
-                    text = if (isSignUp) "Log In" else "Sign Up",
-                    fontFamily = Mono,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = Pink,
-                    modifier = Modifier.clickable { isSignUp = !isSignUp; error = null }
-                )
-            }
-        }
-    }
-}
-
 // ---------- App shell ----------
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            val auth = FirebaseAuth.getInstance()
-            var isLoggedIn by rememberSaveable { mutableStateOf(auth.currentUser != null) }
-            PixitTheme(true) {
-                if (!isLoggedIn) {
-                    AuthPage(onLoggedIn = { isLoggedIn = true })
-                } else {
-                    App()
-                }
-            }
-        }
-    }
-}
-
 @Composable
-fun App() {
+fun App(onLogout: () -> Unit) {
     var dark by rememberSaveable { mutableStateOf(true) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
@@ -289,7 +173,7 @@ fun App() {
             }) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (overlay) {
-                    "profile" -> Profile(dark, { dark = it }) { overlay = null }
+                    "profile" -> Profile(dark, { dark = it }, onLogout = onLogout) { overlay = null }
                     "editor" -> Editor {
                         overlay = null
                         tab = 0
@@ -430,7 +314,7 @@ fun ChatRoom(u: String, back: () -> Unit) {
         } }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items((101..108).toList(), key = { it }) { s ->
             val stampSprite = remember(s) { sprite(s) }
-            PixelGrid(stampSprite, 12, Modifier.size(40.dp).clickable { msgs.add(Msg(true, art = stampSprite)) })
+            PixelGrid(stampSprite, 12, Modifier.size(40.dp).clickable { msgs.add(Msg(true, art = sprite(s))) })
         } }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = androidx.compose.ui.graphics.RectangleShape)
@@ -518,11 +402,46 @@ fun Reflex(onScore: (Int) -> Unit) {
 
 // ---------- Profile ----------
 @Composable
-fun Profile(dark: Boolean, setDark: (Boolean) -> Unit, back: () -> Unit) {
+fun Profile(dark: Boolean, setDark: (Boolean) -> Unit, onLogout: () -> Unit, back: () -> Unit) {
     var color by remember { mutableIntStateOf(Palette[2]) }
+    var showSettings by remember { mutableStateOf(false) }
     val trophies = Store.trophies()
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            title = { H("Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        T(if (dark) "Dark Mode" else "Light Mode")
+                        Spacer(Modifier.weight(1f))
+                        Switch(dark, setDark)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    PBtn("LOG OUT", modifier = Modifier.fillMaxWidth()) {
+                        showSettings = false
+                        onLogout()
+                    }
+                }
+            },
+            confirmButton = {
+                PBtn("CLOSE", filled = false) { showSettings = false }
+            }
+        )
+    }
+
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Row { PBtn("<", filled = false, onClick = back); Spacer(Modifier.weight(1f)); Ico(R.drawable.ic_settings, 26.dp) } }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PBtn("<", filled = false, onClick = back)
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.clickable { showSettings = true }) {
+                    Ico(R.drawable.ic_settings, 26.dp)
+                }
+            }
+        }
         item {
             H("My pixel avatar (tap to edit)")
             PixelGrid(Store.avatar, 8, Modifier.fillMaxWidth(0.5f)) { Store.avatar[it] = color }
