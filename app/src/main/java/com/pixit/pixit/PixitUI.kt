@@ -1,4 +1,4 @@
-package com.example.pixit
+package com.pixit.pixit
 
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState

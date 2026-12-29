@@ -1,4 +1,4 @@
-package com.example.pixit
+package com.pixit.pixit
 
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient

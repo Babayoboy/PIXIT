@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.pixit"
+    namespace = "com.pixit.pixit"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.pixit"
+        applicationId = "com.pixit.pixit"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -18,12 +18,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -37,13 +34,17 @@ android {
         compose = true
     }
 }
-
+//lint {
+//checkReleaseBuilds = false
+//}
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
 
-    // Compose
+    // Composelint {
+    ////checkReleaseBuilds = false
+    ////}
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)

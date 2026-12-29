@@ -1,4 +1,4 @@
-package com.example.pixit
+package com.pixit.pixit
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity

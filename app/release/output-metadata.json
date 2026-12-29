@@ -4,7 +4,7 @@
     "type": "APK",
     "kind": "Directory"
   },
-  "applicationId": "com.example.pixit",
+  "applicationId": "com.pixit.pixit",
   "variantName": "release",
   "elements": [
     {

@@ -1,4 +1,4 @@
-package com.example.pixit
+package com.pixit.pixit
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor

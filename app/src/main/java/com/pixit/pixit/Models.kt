@@ -1,4 +1,4 @@
-package com.example.pixit
+package com.pixit.pixit
 
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
