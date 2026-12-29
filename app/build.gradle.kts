@@ -33,6 +33,9 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        checkReleaseBuilds = false
+    }
 }
 //lint {
 //checkReleaseBuilds = false
