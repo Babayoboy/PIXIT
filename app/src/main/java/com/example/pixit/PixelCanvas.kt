@@ -90,243 +90,573 @@ fun PixelEditorDialog(
     onDismiss: () -> Unit,
     onComplete: (PixelArt, String, Boolean, String) -> Unit // art, caption, isEphemeral, category
 ) {
-    val size by remember { mutableIntStateOf(initialArt.size) }
-    var currentPixels by remember { mutableStateOf(initialArt.pixels.toMutableList()) }
+    // Sparse infinite canvas map: (cellX, cellY) -> colorIdx in PixelPalette
+    var paintedCells by remember {
+        val map = mutableMapOf<Pair<Int, Int>, Int>()
+        val n = initialArt.size
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                val c = initialArt.pixels.getOrElse(y * n + x) { -1 }
+                if (c in PixelPalette.indices) map[x to y] = c
+            }
+        }
+        mutableStateOf(map.toMap())
+    }
     var selectedColorIdx by remember { mutableIntStateOf(2) } // Pink by default
-    var isEraser by remember { mutableStateOf(false) }
+    var tool by remember { mutableStateOf("draw") } // "draw", "erase", "pan"
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var cellPx by remember { mutableFloatStateOf(24f) }
+    var isBrushDynamic by remember { mutableStateOf(true) }
+    var staticBrushRadius by remember { mutableIntStateOf(0) } // 0=1x1, 1=3x3, 2=5x5, 3=7x7
+    var showToolsPanel by remember { mutableStateOf(false) }
+    var showPostDialog by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var isEphemeral by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf("Art") }
-    var undoStack by remember { mutableStateOf(listOf<List<Int>>()) }
+    var undoStack by remember { mutableStateOf(listOf<Map<Pair<Int, Int>, Int>>()) }
 
-    fun paintCell(x: Int, y: Int) {
-        if (x in 0 until size && y in 0 until size) {
-            val idx = y * size + x
-            val targetColor = if (isEraser) -1 else selectedColorIdx
-            if (currentPixels[idx] != targetColor) {
-                undoStack = undoStack + listOf(currentPixels.toList())
-                val newList = currentPixels.toMutableList()
-                newList[idx] = targetColor
-                currentPixels = newList
+    fun lineCells(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
+        val result = mutableListOf<Pair<Int, Int>>()
+        var x0 = a.first
+        var y0 = a.second
+        val x1 = b.first
+        val y1 = b.second
+        val dx = kotlin.math.abs(x1 - x0)
+        val dy = -kotlin.math.abs(y1 - y0)
+        val sx = if (x0 < x1) 1 else -1
+        val sy = if (y0 < y1) 1 else -1
+        var err = dx + dy
+        while (true) {
+            result.add(x0 to y0)
+            if (x0 == x1 && y0 == y1) break
+            val e2 = 2 * err
+            if (e2 >= dy) {
+                err += dy
+                x0 += sx
+            }
+            if (e2 <= dx) {
+                err += dx
+                y0 += sy
             }
         }
+        return result
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    T(text = "New $kind", fontSize = 16, color = Pink)
-                    Row {
-                        if (undoStack.isNotEmpty()) {
-                            TextButton(onClick = {
-                                currentPixels = undoStack.last().toMutableList()
-                                undoStack = undoStack.dropLast(1)
-                            }) {
-                                T(text = "UNDO", fontSize = 12, color = Pink)
-                            }
-                        }
-                        TextButton(onClick = {
-                            undoStack = undoStack + listOf(currentPixels.toList())
-                            currentPixels = List(size * size) { -1 }.toMutableList()
-                        }) {
-                            T(text = "CLEAR", fontSize = 12, color = Color.Gray)
+    fun brushRadiusForZoom(px: Float): Int = when {
+        px < 14f -> 2 // 5x5 when far zoomed out
+        px < 22f -> 1 // 3x3 when moderately zoomed out
+        else -> 0     // 1x1 when zoomed in
+    }
+
+    fun applyCells(cells: List<Pair<Int, Int>>, currentTool: String, colorIdx: Int) {
+        val r = if (isBrushDynamic) brushRadiusForZoom(cellPx) else staticBrushRadius
+        val expanded = if (r == 0) {
+            cells
+        } else {
+            buildList {
+                for ((cx, cy) in cells) {
+                    for (dy in -r..r) {
+                        for (dx in -r..r) {
+                            add((cx + dx) to (cy + dy))
                         }
                     }
                 }
+            }
+        }
+        if (currentTool == "erase") {
+            val next = paintedCells - expanded.toSet()
+            if (next.size != paintedCells.size) paintedCells = next
+        } else {
+            val updates = expanded.associateWith { colorIdx }
+            paintedCells = paintedCells + updates
+        }
+    }
 
-                Spacer(Modifier.height(12.dp))
+    val currentToolState = rememberUpdatedState(tool)
+    val currentColorState = rememberUpdatedState(selectedColorIdx)
+    val currentPanState = rememberUpdatedState(panOffset)
+    val currentCellPxState = rememberUpdatedState(cellPx)
 
-                // Canvas area
+    fun cellAt(offset: Offset): Pair<Int, Int> {
+        val p = currentPanState.value
+        val c = currentCellPxState.value
+        val cx = kotlin.math.floor((offset.x - p.x) / c).toInt()
+        val cy = kotlin.math.floor((offset.y - p.y) / c).toInt()
+        return cx to cy
+    }
+
+    fun exportPixelArt(): PixelArt {
+        if (paintedCells.isEmpty()) return PixelArt(16, List(256) { -1 })
+        val minX = paintedCells.keys.minOf { it.first }
+        val maxX = paintedCells.keys.maxOf { it.first }
+        val minY = paintedCells.keys.minOf { it.second }
+        val maxY = paintedCells.keys.maxOf { it.second }
+        val w = maxX - minX + 1
+        val h = maxY - minY + 1
+        val side = maxOf(w, h, 8)
+        val ox = (side - w) / 2
+        val oy = (side - h) / 2
+        val out = MutableList(side * side) { -1 }
+        paintedCells.forEach { (coord, colorIdx) ->
+            val px = coord.first - minX + ox
+            val py = coord.second - minY + oy
+            if (px in 0 until side && py in 0 until side) {
+                out[py * side + px] = colorIdx
+            }
+        }
+        return PixelArt(side, out)
+    }
+
+    val titleText = when (kind) {
+        "Sticker" -> "New sticker"
+        "Pfp" -> "New pfp"
+        "Co-draw" -> "Co-draw"
+        else -> "New post"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0B0B))
+    ) {
+        // Full-screen edge-to-edge infinite canvas (.cvs)
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val t = currentToolState.value
+                        if (t != "pan") {
+                            undoStack = undoStack + listOf(paintedCells)
+                            applyCells(listOf(cellAt(offset)), t, currentColorState.value)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    var lastCell: Pair<Int, Int>? = null
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val t = currentToolState.value
+                            if (t != "pan") {
+                                undoStack = undoStack + listOf(paintedCells)
+                                val cell = cellAt(startOffset)
+                                lastCell = cell
+                                applyCells(listOf(cell), t, currentColorState.value)
+                            } else {
+                                lastCell = null
+                            }
+                        },
+                        onDragEnd = { lastCell = null },
+                        onDragCancel = { lastCell = null },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val t = currentToolState.value
+                            if (t == "pan") {
+                                panOffset += dragAmount
+                            } else {
+                                val cell = cellAt(change.position)
+                                val prev = lastCell
+                                val strokeCells = if (prev != null) lineCells(prev, cell) else listOf(cell)
+                                lastCell = cell
+                                applyCells(strokeCells, t, currentColorState.value)
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                val p1 = pressed[0]
+                                val p2 = pressed[1]
+                                val prevDist = (p1.previousPosition - p2.previousPosition).getDistance()
+                                val currDist = (p1.position - p2.position).getDistance()
+                                if (prevDist > 0f && currDist > 0f) {
+                                    val zoom = currDist / prevDist
+                                    val oldCell = cellPx
+                                    val newCell = (oldCell * zoom).coerceIn(8f, 96f)
+                                    val ratio = newCell / oldCell
+                                    val centroid = (p1.position + p2.position) / 2f
+                                    panOffset = centroid - (centroid - panOffset) * ratio
+                                    cellPx = newCell
+                                    pressed.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
+                val bufferPx = 100f
+                val startX = kotlin.math.floor((-panOffset.x - bufferPx) / cellPx).toInt()
+                val endX = kotlin.math.ceil((size.width - panOffset.x + bufferPx) / cellPx).toInt()
+                val startY = kotlin.math.floor((-panOffset.y - bufferPx) / cellPx).toInt()
+                val endY = kotlin.math.ceil((size.height - panOffset.y + bufferPx) / cellPx).toInt()
+
+                // Draw painted cells in view
+                paintedCells.forEach { (coord, colorIdx) ->
+                    if (coord.first in startX..endX && coord.second in startY..endY && colorIdx in PixelPalette.indices) {
+                        drawRect(
+                            color = PixelPalette[colorIdx],
+                            topLeft = Offset(coord.first * cellPx + panOffset.x, coord.second * cellPx + panOffset.y),
+                            size = Size(cellPx, cellPx)
+                        )
+                    }
+                }
+
+                // Draw crisp infinite grid lines
+                val lineColor = Color.White.copy(alpha = 0.14f)
+                for (x in startX..endX) {
+                    val sx = x * cellPx + panOffset.x
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(sx, 0f),
+                        end = Offset(sx, size.height),
+                        strokeWidth = 1f
+                    )
+                }
+                for (y in startY..endY) {
+                    val sy = y * cellPx + panOffset.y
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(0f, sy),
+                        end = Offset(size.width, sy),
+                        strokeWidth = 1f
+                    )
+                }
+            }
+
+            // Floating top controls (.cvt)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(240.dp)
-                        .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                        .background(Color(0xFF1E1E1E))
+                        .align(Alignment.CenterStart)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB8181818))
+                        .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                        .clickable { onDismiss() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    var canvasSizePx by remember { mutableStateOf(Size.Zero) }
+                    T(text = "‹", fontSize = 26, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal)
+                }
+                T(
+                    text = titleText,
+                    fontSize = 15,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB8181818))
+                        .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                        .clickable { showToolsPanel = !showToolsPanel },
+                    contentAlignment = Alignment.Center
+                ) {
+                    T(text = "≡", fontSize = 20, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                }
+            }
 
-                    Canvas(
+            // Floating bottom toolbar pill (.cvtb) aligned with main navbar
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 26.dp)
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color(0xB8141414))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // Draw tool with colored underline pill
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(size, selectedColorIdx, isEraser) {
-                                detectTapGestures { offset ->
-                                    val cellW = canvasSizePx.width / size
-                                    val cellH = canvasSizePx.height / size
-                                    val x = (offset.x / cellW).toInt()
-                                    val y = (offset.y / cellH).toInt()
-                                    paintCell(x, y)
-                                }
-                            }
-                            .pointerInput(size, selectedColorIdx, isEraser) {
-                                detectDragGestures { change, _ ->
-                                    val cellW = canvasSizePx.width / size
-                                    val cellH = canvasSizePx.height / size
-                                    val x = (change.position.x / cellW).toInt()
-                                    val y = (change.position.y / cellH).toInt()
-                                    paintCell(x, y)
-                                }
-                            }
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (tool == "draw") Color(0xFF2D2D2D) else Color.Transparent)
+                            .clickable { tool = "draw" },
+                        contentAlignment = Alignment.Center
                     ) {
-                        canvasSizePx = this.size
-                        val cellW = this.size.width / size
-                        val cellH = this.size.height / size
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            T(text = "✎", fontSize = 17, color = if (tool == "draw") Color.White else Color.White.copy(alpha = 0.7f))
+                            Box(
+                                modifier = Modifier
+                                    .width(12.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(PixelPalette.getOrElse(selectedColorIdx) { Pink })
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (tool == "erase") Color(0xFF2D2D2D) else Color.Transparent)
+                            .clickable { tool = "erase" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        T(text = "⌫", fontSize = 17, color = if (tool == "erase") Color.White else Color.White.copy(alpha = 0.7f))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (tool == "pan") Color(0xFF2D2D2D) else Color.Transparent)
+                            .clickable { tool = "pan" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        T(text = "✥", fontSize = 17, color = if (tool == "pan") Color.White else Color.White.copy(alpha = 0.7f))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = undoStack.isNotEmpty()) {
+                                paintedCells = undoStack.last()
+                                undoStack = undoStack.dropLast(1)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        T(
+                            text = "↶",
+                            fontSize = 19,
+                            color = if (undoStack.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
+                        )
+                    }
+                    // Dynamic / Static brush size button (tap to toggle; hold+drag up/down in Static mode)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (!isBrushDynamic) Color(0xFF2D2D2D) else Color.Transparent)
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    isBrushDynamic = !isBrushDynamic
+                                }
+                            }
+                            .pointerInput(isBrushDynamic) {
+                                if (!isBrushDynamic) {
+                                    var accumulated = 0f
+                                    detectDragGestures(
+                                        onDragStart = { accumulated = 0f },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            accumulated -= dragAmount.y
+                                            if (accumulated >= 28f) {
+                                                staticBrushRadius = (staticBrushRadius + 1).coerceAtMost(9)
+                                                accumulated = 0f
+                                            } else if (accumulated <= -28f) {
+                                                staticBrushRadius = (staticBrushRadius - 1).coerceAtLeast(0)
+                                                accumulated = 0f
+                                            }
+                                        }
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val label = if (isBrushDynamic) "D" else "${staticBrushRadius + 1}"
+                        T(
+                            text = label,
+                            fontSize = 14,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            color = if (isBrushDynamic) Color.White.copy(alpha = 0.7f) else Pink
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                panOffset = Offset.Zero
+                                cellPx = 24f
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        T(text = "⊡", fontSize = 17, color = Color.White.copy(alpha = 0.7f))
+                    }
+                }
 
-                        for (y in 0 until size) {
-                            for (x in 0 until size) {
-                                val colorIdx = currentPixels.getOrElse(y * size + x) { -1 }
-                                if (colorIdx in PixelPalette.indices) {
-                                    drawRect(
-                                        color = PixelPalette[colorIdx],
-                                        topLeft = Offset(x * cellW, y * cellH),
-                                        size = Size(cellW, cellH)
+                // White pill Done / Send button (.cvdn)
+                Button(
+                    onClick = {
+                        if (kind == "Post") {
+                            showPostDialog = true
+                        } else {
+                            onComplete(exportPixelArt(), caption, isEphemeral, selectedCategory)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    T(
+                        text = if (kind == "Co-draw") "Send" else "Done",
+                        fontSize = 13,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = Color.Black
+                    )
+                }
+            }
+
+            // Side Colors / Tools panel (.cvsp)
+            if (showToolsPanel) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { showToolsPanel = false }
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(240.dp)
+                        .background(Color(0xFF121212))
+                        .border(1.dp, Color(0xFF262626))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        T(text = "Tools", fontSize = 15, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White)
+                        T(
+                            text = "✕",
+                            fontSize = 16,
+                            color = Color.Gray,
+                            modifier = Modifier.clickable { showToolsPanel = false }
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            undoStack = undoStack + listOf(paintedCells)
+                            paintedCells = emptyMap()
+                            showToolsPanel = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        T(text = "Clear canvas", fontSize = 12, color = Color.White)
+                    }
+
+                    T(text = "Colors", fontSize = 13, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.Gray)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PixelPalette.chunked(4).forEachIndexed { rowIdx, rowColors ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                rowColors.forEachIndexed { colIdx, color ->
+                                    val idx = rowIdx * 4 + colIdx
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(color)
+                                            .border(
+                                                width = if (tool == "draw" && selectedColorIdx == idx) 3.dp else 1.dp,
+                                                color = if (tool == "draw" && selectedColorIdx == idx) Color.White else Color(0xFF333333),
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                selectedColorIdx = idx
+                                                tool = "draw"
+                                                showToolsPanel = false
+                                            }
                                     )
                                 }
                             }
                         }
-
-                        // Grid lines
-                        val lineColor = Color.White.copy(alpha = 0.15f)
-                        for (i in 0..size) {
-                            drawLine(
-                                color = lineColor,
-                                start = Offset(i * cellW, 0f),
-                                end = Offset(i * cellW, this.size.height),
-                                strokeWidth = 1f
-                            )
-                            drawLine(
-                                color = lineColor,
-                                start = Offset(0f, i * cellH),
-                                end = Offset(this.size.width, i * cellH),
-                                strokeWidth = 1f
-                            )
-                        }
                     }
                 }
+            }
 
-                Spacer(Modifier.height(12.dp))
-
-                // Color Palette
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PixelPalette.forEachIndexed { i, color ->
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (!isEraser && selectedColorIdx == i) 3.dp else 1.dp,
-                                    color = if (!isEraser && selectedColorIdx == i) Pink else Color.Gray,
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    selectedColorIdx = i
-                                    isEraser = false
-                                }
-                        )
-                    }
-                    // Eraser Button
-                    Box(
+            // Post caption confirmation dialog (cvpd)
+            if (showPostDialog) {
+                Dialog(onDismissRequest = { showPostDialog = false }) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF161616),
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(if (isEraser) Pink else Color.DarkGray)
-                            .clickable { isEraser = !isEraser },
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(14.dp))
                     ) {
-                        T(text = "✕", fontSize = 12, color = Color.White)
-                    }
-                }
-
-                if (kind == "Post") {
-                    Spacer(Modifier.height(12.dp))
-
-                    // Category row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        listOf("Art", "Doodle", "Vibes").forEach { cat ->
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { T(text = cat, fontSize = 11) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Pink,
-                                    selectedLabelColor = Color.White
-                                )
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            T(text = "Post", fontSize = 16, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White)
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = caption,
+                                onValueChange = { caption = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { T(text = "Write a caption...", color = Color.Gray) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(8.dp)
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { isEphemeral = !isEphemeral }
+                            ) {
+                                Checkbox(
+                                    checked = isEphemeral,
+                                    onCheckedChange = { isEphemeral = it },
+                                    colors = CheckboxDefaults.colors(checkedColor = Pink)
+                                )
+                                T(text = "Ephemeral (24h)", fontSize = 13, color = Color.White)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showPostDialog = false },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    T(text = "Cancel", fontSize = 13, color = Color.White)
+                                }
+                                Button(
+                                    onClick = {
+                                        showPostDialog = false
+                                        onComplete(exportPixelArt(), caption, isEphemeral, selectedCategory)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    T(text = "Post", fontSize = 13, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White)
+                                }
+                            }
                         }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = caption,
-                        onValueChange = { caption = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { T(text = "Write a caption...") },
-                        singleLine = true,
-                        shape = RectangleShape
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = isEphemeral,
-                            onCheckedChange = { isEphemeral = it },
-                            colors = CheckboxDefaults.colors(checkedColor = Pink)
-                        )
-                        T(text = "Ephemeral (24h)", fontSize = 12)
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RectangleShape
-                    ) {
-                        T(text = "CANCEL", fontSize = 12)
-                    }
-
-                    PBtn(
-                        text = if (kind == "Post") "POST" else "DONE",
-                        modifier = Modifier.width(120.dp)
-                    ) {
-                        val art = PixelArt(size = size, pixels = currentPixels.toList())
-                        onComplete(art, caption, isEphemeral, selectedCategory)
                     }
                 }
             }
         }
     }
-}
+
