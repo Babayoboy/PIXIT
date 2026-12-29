@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     checking -> Box(Modifier.fillMaxSize())
                     !isLoggedIn -> AuthPage(onLoggedIn = { isLoggedIn = true })
-                    else -> App(onLogout = {
+                    else -> PixitApp(onLogout = {
                         scope.launch {
                             runCatching { supabase.auth.signOut() }
                             isLoggedIn = false
@@ -77,7 +77,7 @@ fun AuthPage(onLoggedIn: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Image(
-                painterResource(R.drawable.logo),
+                painterResource(R.drawable.ic_pixit_logo),
                 contentDescription = "Pixit",
                 modifier = Modifier.height(48.dp),
                 colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onBackground),

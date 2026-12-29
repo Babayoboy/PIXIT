@@ -1,0 +1,1686 @@
+package com.example.pixit
+
+import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlin.random.Random
+
+// Main App Composable
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PixitApp(onLogout: () -> Unit) {
+    val context = LocalContext.current
+
+    // Global State
+    var isDarkMode by remember { mutableStateOf(true) }
+    var currentTab by remember { mutableIntStateOf(0) } // 0: Home, 1: Explore, 2: Editor, 3: Chat, 4: Games
+    var currentView by remember { mutableStateOf<String?>(null) } // null = tab view, "profile", "user:mochi", "settings", "chat:byte", etc.
+    var isNavHiddenByScroll by remember { mutableStateOf(false) }
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -10f) {
+                    isNavHiddenByScroll = true
+                } else if (available.y > 10f) {
+                    isNavHiddenByScroll = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(currentTab) {
+        isNavHiddenByScroll = false
+    }
+
+    // Data lists
+    var posts by remember { mutableStateOf(getSamplePosts()) }
+    var myPosts by remember { mutableStateOf(listOf<Post>()) }
+    val friends = remember { mutableStateListOf("mochi", "byte", "glitch") }
+    val following = remember { mutableStateListOf("mochi", "byte", "nova") }
+    val followers = remember { mutableStateListOf("zap", "sprout", "kirby8") }
+    val sentRequests = remember { mutableStateListOf<String>() }
+    val drafts = remember { mutableStateListOf<PixelDraft>() }
+    val chats = remember {
+        mutableStateMapOf(
+            "mochi" to mutableStateListOf(
+                ChatMessage(sender = "mochi", text = "hey! draw with me? 👾", timestamp = System.currentTimeMillis() - 120000)
+            ),
+            "byte" to mutableStateListOf(
+                ChatMessage(sender = "byte", text = "loved your last pixel art! 🎨", timestamp = System.currentTimeMillis() - 360000)
+            )
+        )
+    }
+
+    var unreadCount by remember { mutableIntStateOf(2) }
+    var snakeBest by remember { mutableIntStateOf(5) }
+    var reflexBest by remember { mutableIntStateOf(680) }
+
+    // User profile state
+    var myName by remember { mutableStateOf("Pixel Artist") }
+    var myBio by remember { mutableStateOf("pixels & coffee ☕ | 8-bit lover") }
+    val myUsername = "me"
+    val avatarSeed = 99
+    var showCreateEditor by remember { mutableStateOf(false) }
+    var createEditorKind by remember { mutableStateOf("Post") }
+    var coDrawTargetUser by remember { mutableStateOf<String?>(null) }
+
+    val allPosts = (myPosts + posts).sortedByDescending { it.timestamp }
+
+    PixitTheme(darkTheme = isDarkMode) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Scaffold(
+                topBar = {
+                    if (currentView == null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.Black)
+                                .statusBarsPadding()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Left: circular PFP with double ring
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .size(38.dp)
+                                        .border(1.dp, Color(0xFF444444), CircleShape)
+                                        .padding(2.dp)
+                                        .border(1.5.dp, Color.White, CircleShape)
+                                        .clip(CircleShape)
+                                        .clickable { currentView = "profile" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.default_pfp),
+                                        contentDescription = "Profile",
+                                        modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    )
+                                }
+
+                                // Center: pixit logo
+                                Image(
+                                    painter = painterResource(R.drawable.ic_pixit_logo),
+                                    contentDescription = "Pixit",
+                                    modifier = Modifier.height(26.dp),
+                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White)
+                                )
+
+                                // Right: bell icon (.bn) with top pivot ring animation & halo dot
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .size(30.dp)
+                                        .clickable {
+                                            unreadCount = 0
+                                            currentView = "notifications"
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (unreadCount > 0) {
+                                        val bellTransition = rememberInfiniteTransition(label = "bellRing")
+                                        val bellRotation by bellTransition.animateFloat(
+                                            initialValue = 0f,
+                                            targetValue = 0f,
+                                            animationSpec = infiniteRepeatable(
+                                                animation = keyframes {
+                                                    durationMillis = 2600
+                                                    0f at 0
+                                                    18f at 160 using FastOutSlowInEasing
+                                                    (-16f) at 320 using FastOutSlowInEasing
+                                                    13f at 480 using FastOutSlowInEasing
+                                                    (-10f) at 640 using FastOutSlowInEasing
+                                                    6f at 800 using FastOutSlowInEasing
+                                                    (-3f) at 960 using FastOutSlowInEasing
+                                                    0f at 1092
+                                                    0f at 2600
+                                                },
+                                                repeatMode = RepeatMode.Restart
+                                            ),
+                                            label = "bellAngle"
+                                        )
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_bell),
+                                            contentDescription = "Notifications",
+                                            tint = Color(0xFFFFC53D),
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .graphicsLayer {
+                                                    rotationZ = bellRotation
+                                                    transformOrigin = TransformOrigin(0.5f, 0.08f)
+                                                }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 1.dp, y = (-1).dp)
+                                                .size(11.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black)
+                                                .padding(2.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFFF3B30))
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_bell),
+                                            contentDescription = "Notifications",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = Color(0xFF141414), thickness = 1.dp)
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .nestedScroll(nestedScrollConnection)
+                ) {
+                    when (val view = currentView) {
+                        "profile" -> ProfileScreen(
+                            username = myUsername,
+                            name = myName,
+                            bio = myBio,
+                            avatarSeed = avatarSeed,
+                            followers = followers.size,
+                            following = following.size,
+                            friends = friends.size,
+                            userPosts = allPosts.filter { it.author == "me" },
+                            onBack = { currentView = null },
+                            onOpenSettings = { currentView = "settings" },
+                            onEditProfile = { currentView = "editprofile" },
+                            onOpenConnections = { currentView = "connections" },
+                            onPostClick = { postId -> currentView = "feed:$postId" }
+                        )
+                        "settings" -> SettingsScreen(
+                            isDarkMode = isDarkMode,
+                            onToggleDarkMode = { isDarkMode = it },
+                            onBack = { currentView = "profile" },
+                            onOpenSubpage = { sub -> currentView = "subpage:$sub" },
+                            onLogout = onLogout
+                        )
+                        "editprofile" -> EditProfileScreen(
+                            name = myName,
+                            bio = myBio,
+                            onSave = { newName, newBio ->
+                                myName = newName
+                                myBio = newBio
+                                currentView = "profile"
+                                Toast.makeText(context, "Profile updated!", Toast.LENGTH_SHORT).show()
+                            },
+                            onBack = { currentView = "profile" }
+                        )
+                        "connections" -> ConnectionsScreen(
+                            friends = friends,
+                            followers = followers,
+                            following = following,
+                            onBack = { currentView = "profile" },
+                            onUserClick = { u -> currentView = "user:$u" },
+                            onRemoveFriend = { u -> friends.remove(u) }
+                        )
+                        "notifications" -> NotificationsScreen(
+                            requests = sentRequests,
+                            onBack = { currentView = null },
+                            onUserClick = { u -> currentView = "user:$u" }
+                        )
+                        else -> {
+                            if (view != null && view.startsWith("user:")) {
+                                val targetUser = view.removePrefix("user:")
+                                UserProfileScreen(
+                                    username = targetUser,
+                                    isFollowing = following.contains(targetUser),
+                                    userPosts = allPosts.filter { it.author == targetUser },
+                                    onBack = { currentView = null },
+                                    onToggleFollow = {
+                                        if (following.contains(targetUser)) following.remove(targetUser)
+                                        else following.add(targetUser)
+                                    },
+                                    onMessageClick = { currentView = "chat:$targetUser" },
+                                    onPostClick = { postId -> currentView = "feed:$postId" }
+                                )
+                            } else if (view != null && view.startsWith("chat:")) {
+                                val targetUser = view.removePrefix("chat:")
+                                val targetChatMessages = chats[targetUser] ?: remember { mutableStateListOf() }
+                                ChatRoomScreen(
+                                    targetUser = targetUser,
+                                    messages = targetChatMessages,
+                                    onBack = { currentView = null },
+                                    onSendMessage = { msg ->
+                                        val list = chats.getOrPut(targetUser) { mutableStateListOf() }
+                                        list.add(msg)
+                                    },
+                                    onCoDrawClick = {
+                                        coDrawTargetUser = targetUser
+                                        createEditorKind = "Co-draw"
+                                        showCreateEditor = true
+                                    }
+                                )
+                            } else if (view != null && view.startsWith("feed:")) {
+                                val targetPostId = view.removePrefix("feed:").toLongOrNull()
+                                SingleFeedScreen(
+                                    posts = allPosts,
+                                    targetPostId = targetPostId,
+                                    onBack = { currentView = null },
+                                    onUserClick = { u -> currentView = "user:$u" }
+                                )
+                            } else if (view != null && view.startsWith("game:")) {
+                                val gameKind = view.removePrefix("game:")
+                                if (gameKind == "snake") {
+                                    SnakeGameScreen(
+                                        bestScore = snakeBest,
+                                        onNewBest = { snakeBest = it },
+                                        onBack = { currentView = null }
+                                    )
+                                } else if (gameKind == "reflex") {
+                                    ReflexGameScreen(
+                                        bestScore = reflexBest,
+                                        onNewBest = { reflexBest = it },
+                                        onBack = { currentView = null }
+                                    )
+                                }
+                            } else if (view != null && view.startsWith("subpage:")) {
+                                val subName = view.removePrefix("subpage:")
+                                SubPageScreen(
+                                    title = subName,
+                                    drafts = drafts,
+                                    allPosts = allPosts,
+                                    onBack = { currentView = "settings" },
+                                    onDeleteDraft = { drafts.remove(it) }
+                                )
+                            } else {
+                                // Default tab screens
+                                when (currentTab) {
+                                    0 -> HomeFeedScreen(
+                                        posts = allPosts,
+                                        onUserClick = { u -> if (u == "me") currentView = "profile" else currentView = "user:$u" },
+                                        onToggleLike = { post ->
+                                            post.isLiked = !post.isLiked
+                                            post.likes += if (post.isLiked) 1 else -1
+                                            posts = posts.toList()
+                                        },
+                                        onToggleRepost = { post ->
+                                            post.isReposted = !post.isReposted
+                                            post.reposts += if (post.isReposted) 1 else -1
+                                            posts = posts.toList()
+                                        },
+                                        onToggleSave = { post ->
+                                            post.isSaved = !post.isSaved
+                                            post.saves += if (post.isSaved) 1 else -1
+                                            posts = posts.toList()
+                                        }
+                                    )
+                                    1 -> ExploreScreen(
+                                        posts = allPosts,
+                                        onPostClick = { postId -> currentView = "feed:$postId" }
+                                    )
+                                    3 -> ChatListScreen(
+                                        friends = friends,
+                                        chats = chats,
+                                        onOpenChat = { u -> currentView = "chat:$u" }
+                                    )
+                                    4 -> GamesScreen(
+                                        snakeBest = snakeBest,
+                                        reflexBest = reflexBest,
+                                        onOpenGame = { game -> currentView = "game:$game" }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Floating translucent bottom nav pill matching pixit.html (with 420ms hide/reveal)
+                    val navVisible = currentView == null && !showCreateEditor && !isNavHiddenByScroll
+                    val navAlpha by animateFloatAsState(
+                        targetValue = if (navVisible) 1f else 0f,
+                        animationSpec = tween(420),
+                        label = "navAlpha"
+                    )
+                    val navOffsetY by animateFloatAsState(
+                        targetValue = if (navVisible) 0f else 220f,
+                        animationSpec = tween(420),
+                        label = "navOffsetY"
+                    )
+                    val createRotation by animateFloatAsState(
+                        targetValue = if (showCreateEditor) 45f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessLow
+                        ),
+                        label = "createRotation"
+                    )
+                    val createTint by animateColorAsState(
+                        targetValue = if (showCreateEditor) Color(0xFF8FAE8B) else Color.White.copy(alpha = 0.65f),
+                        animationSpec = tween(500),
+                        label = "createTint"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = 26.dp)
+                            .graphicsLayer {
+                                alpha = navAlpha
+                                translationY = navOffsetY
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(Color(0xB8141414))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 46.dp)
+                                    .clickable(enabled = navVisible) { currentTab = 0 },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_nav_home),
+                                    contentDescription = "Home",
+                                    tint = if (currentTab == 0) Color.White else Color.White.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 46.dp)
+                                    .clickable(enabled = navVisible) { currentTab = 1 },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_nav_search),
+                                    contentDescription = "Explore",
+                                    tint = if (currentTab == 1) Color.White else Color.White.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 46.dp)
+                                    .clickable(enabled = navVisible) {
+                                        createEditorKind = "Post"
+                                        showCreateEditor = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_post),
+                                    contentDescription = "Create",
+                                    tint = createTint,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .graphicsLayer { rotationZ = createRotation }
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 46.dp)
+                                    .clickable(enabled = navVisible) { currentTab = 3 },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_nav_chat),
+                                        contentDescription = "Chat",
+                                        tint = if (currentTab == 3) Color.White else Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    if (unreadCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Pink)
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 46.dp)
+                                    .clickable(enabled = navVisible) { currentTab = 4 },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_nav_games),
+                                    contentDescription = "Arcade",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Create Sheet Dialog / Editor
+            if (showCreateEditor) {
+                PixelEditorDialog(
+                    kind = createEditorKind,
+                    onDismiss = { showCreateEditor = false },
+                    onComplete = { art, caption, isEph, category ->
+                        showCreateEditor = false
+                        if (createEditorKind == "Co-draw" && coDrawTargetUser != null) {
+                            val list = chats.getOrPut(coDrawTargetUser!!) { mutableStateListOf() }
+                            list.add(ChatMessage(sender = "me", pixelArt = art))
+                            Toast.makeText(context, "Co-draw sent!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val newPost = Post(
+                                id = System.currentTimeMillis(),
+                                author = "me",
+                                pixelArt = art,
+                                caption = caption.ifBlank { "new pixel creation" },
+                                likes = 0,
+                                isEphemeral = isEph,
+                                category = category,
+                                timestamp = System.currentTimeMillis()
+                            )
+                            myPosts = listOf(newPost) + myPosts
+                            Toast.makeText(context, "Posted to Pixit!", Toast.LENGTH_SHORT).show()
+                            currentTab = 0
+                            currentView = null
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+// ----------------- Home Feed Screen -----------------
+@Composable
+fun HomeFeedScreen(
+    posts: List<Post>,
+    onUserClick: (String) -> Unit,
+    onToggleLike: (Post) -> Unit,
+    onToggleRepost: (Post) -> Unit,
+    onToggleSave: (Post) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        items(posts, key = { it.id }) { post ->
+            PostCard(
+                post = post,
+                onUserClick = { onUserClick(post.author) },
+                onLike = { onToggleLike(post) },
+                onRepost = { onToggleRepost(post) },
+                onSave = { onToggleSave(post) }
+            )
+        }
+    }
+}
+
+@Composable
+fun PostCard(
+    post: Post,
+    onUserClick: () -> Unit,
+    onLike: () -> Unit,
+    onRepost: () -> Unit,
+    onSave: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        // Header row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF262626))
+                    .clickable { onUserClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                val avatarArt = remember(post.author) {
+                    generateSprite(if (post.author == "me") 99 else post.author.hashCode(), 8)
+                }
+                PixelArtView(
+                    pixelArt = avatarArt,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            T(
+                text = post.author,
+                fontSize = 14,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clickable { onUserClick() }
+            )
+            Spacer(Modifier.weight(1f))
+            if (post.isEphemeral) {
+                T(text = "⏳ 24h", fontSize = 11, fontWeight = FontWeight.Bold, color = Pink)
+                Spacer(Modifier.width(8.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .border(1.5.dp, Color(0xFF555555), RoundedCornerShape(6.dp))
+                    .clickable { onUserClick() }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                T(
+                    text = "FOLLOW",
+                    fontSize = 11,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            T(
+                text = "•••",
+                fontSize = 14,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+
+        // Pixel Art canvas view
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            PixelArtView(
+                pixelArt = post.pixelArt,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Actions row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onLike) {
+                    Icon(
+                        painter = painterResource(if (post.isLiked) R.drawable.ic_like_active else R.drawable.ic_like),
+                        contentDescription = "Like",
+                        tint = if (post.isLiked) Color.Unspecified else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                T(text = "${post.likes}", fontSize = 13, fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            IconButton(onClick = { }) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_comment),
+                    contentDescription = "Comment",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            IconButton(onClick = onRepost) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_repost),
+                    contentDescription = "Repost",
+                    tint = if (post.isReposted) Color(0xFF2FA36B) else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            IconButton(onClick = { }) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_share),
+                    contentDescription = "Share",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            IconButton(onClick = onSave) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_share),
+                    contentDescription = "Save",
+                    tint = if (post.isSaved) Color(0xFF93C572) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        if (post.caption.isNotBlank()) {
+            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                T(text = "${post.author} ", fontSize = 13, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clickable { onUserClick() })
+                T(text = post.caption, fontSize = 13, fontWeight = FontWeight.Normal, color = Color.White)
+            }
+        }
+        T(
+            text = "7 MINUTES AGO",
+            fontSize = 11,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF777777),
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 14.dp)
+        )
+    }
+}
+
+// ----------------- Explore Screen -----------------
+@Composable
+fun ExploreScreen(
+    posts: List<Post>,
+    onPostClick: (Long) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredPosts = posts.filter {
+        it.author.contains(searchQuery, ignoreCase = true) || it.caption.contains(searchQuery, ignoreCase = true)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp)
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { T(text = "Search pixel art & creators...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        // Grid of posts
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(filteredPosts, key = { it.id }) { post ->
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF222222))
+                        .clickable { onPostClick(post.id) }
+                ) {
+                    PixelArtView(
+                        pixelArt = post.pixelArt,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Chat List Screen -----------------
+@Composable
+fun ChatListScreen(
+    friends: List<String>,
+    chats: Map<String, List<ChatMessage>>,
+    onOpenChat: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            T(text = "Direct Messages", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(4.dp))
+        }
+
+        items(friends, key = { it }) { user ->
+            val userMsgs = chats[user]
+            val lastMsg = userMsgs?.lastOrNull()?.text ?: "Start a co-draw chat!"
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onOpenChat(user) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Pink),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelArtView(
+                        pixelArt = generateSprite(user.hashCode(), 8),
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    T(text = "@$user", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(2.dp))
+                    T(text = lastMsg, fontSize = 12, fontWeight = FontWeight.Normal, color = Color.Gray)
+                }
+
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open", tint = Color.Gray)
+            }
+        }
+    }
+}
+
+// ----------------- Chat Room Screen -----------------
+@Composable
+fun ChatRoomScreen(
+    targetUser: String,
+    messages: List<ChatMessage>,
+    onBack: () -> Unit,
+    onSendMessage: (ChatMessage) -> Unit,
+    onCoDrawClick: () -> Unit
+) {
+    var textInput by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Chat Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Spacer(Modifier.width(8.dp))
+            T(text = "@$targetUser", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.weight(1f))
+            PBtn(text = "CO-DRAW") { onCoDrawClick() }
+        }
+
+        HorizontalDivider(color = Color.DarkGray.copy(alpha = 0.3f))
+
+        // Messages list
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(messages) { msg ->
+                val isMe = msg.sender == "me"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
+                ) {
+                    Surface(
+                        color = if (isMe) Pink else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.widthIn(max = 260.dp)
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            if (msg.pixelArt != null) {
+                                PixelArtView(
+                                    pixelArt = msg.pixelArt,
+                                    modifier = Modifier
+                                        .size(120.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            }
+                            if (!msg.text.isNullOrEmpty()) {
+                                T(text = msg.text, fontSize = 13, fontWeight = FontWeight.Medium, color = if (isMe) Color.White else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Input bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = textInput,
+                onValueChange = { textInput = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { T(text = "Message...") },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            PBtn(text = "SEND") {
+                if (textInput.isNotBlank()) {
+                    onSendMessage(ChatMessage(sender = "me", text = textInput))
+                    textInput = ""
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Games Screen (Arcade) -----------------
+@Composable
+fun GamesScreen(
+    snakeBest: Int,
+    reflexBest: Int,
+    onOpenGame: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        T(text = "Pixel Arcade 👾", fontSize = 18, fontWeight = FontWeight.Bold, color = Pink)
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenGame("snake") },
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                T(text = "🐍 SNAKE", fontSize = 16, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                T(text = "Best: $snakeBest", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
+            }
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenGame("reflex") },
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                T(text = "⚡ REFLEX", fontSize = 16, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                T(text = "Best: $reflexBest ms", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
+            }
+        }
+    }
+}
+
+// ----------------- Snake Game -----------------
+@Composable
+fun SnakeGameScreen(
+    bestScore: Int,
+    onNewBest: (Int) -> Unit,
+    onBack: () -> Unit
+) {
+    var snake by remember { mutableStateOf(listOf(Pair(8, 8), Pair(8, 9))) }
+    var direction by remember { mutableStateOf(Pair(0, -1)) } // Up
+    var food by remember { mutableStateOf(Pair(4, 4)) }
+    var score by remember { mutableIntStateOf(0) }
+    var isGameOver by remember { mutableStateOf(false) }
+
+    // Game loop
+    LaunchedEffect(isGameOver) {
+        while (!isGameOver) {
+            delay(150)
+            val head = snake.first()
+            val newHead = Pair(head.first + direction.first, head.second + direction.second)
+
+            if (newHead.first < 0 || newHead.first >= 16 || newHead.second < 0 || newHead.second >= 16 || snake.contains(newHead)) {
+                isGameOver = true
+                if (score > bestScore) onNewBest(score)
+            } else {
+                var newSnake = listOf(newHead) + snake
+                if (newHead == food) {
+                    score += 1
+                    food = Pair(Random.nextInt(16), Random.nextInt(16))
+                } else {
+                    newSnake = newSnake.dropLast(1)
+                }
+                snake = newSnake
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "SNAKE GAME", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.weight(1f))
+            T(text = "Score: $score", fontSize = 14, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Grid display
+        val gridPixels = List(256) { idx ->
+            val x = idx % 16
+            val y = idx / 16
+            when {
+                snake.contains(Pair(x, y)) -> 3 // Green snake
+                food == Pair(x, y) -> 2 // Pink food
+                else -> -1
+            }
+        }
+
+        PixelArtView(
+            pixelArt = PixelArt(16, gridPixels),
+            modifier = Modifier
+                .size(280.dp)
+                .border(2.dp, Pink, RoundedCornerShape(8.dp)),
+            showGridLines = true
+        )
+
+        if (isGameOver) {
+            Spacer(Modifier.height(8.dp))
+            T(text = "GAME OVER! Score: $score", fontSize = 14, fontWeight = FontWeight.Bold, color = Color.Red)
+            Spacer(Modifier.height(8.dp))
+            PBtn(text = "RESTART") {
+                snake = listOf(Pair(8, 8), Pair(8, 9))
+                direction = Pair(0, -1)
+                food = Pair(Random.nextInt(16), Random.nextInt(16))
+                score = 0
+                isGameOver = false
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // Directional controls
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Button(onClick = { if (direction.second != 1) direction = Pair(0, -1) }) { T(text = "▲", fontSize = 16) }
+            Row {
+                Button(onClick = { if (direction.first != 1) direction = Pair(-1, 0) }) { T(text = "◀", fontSize = 16) }
+                Spacer(Modifier.width(16.dp))
+                Button(onClick = { if (direction.first != -1) direction = Pair(1, 0) }) { T(text = "▶", fontSize = 16) }
+            }
+            Button(onClick = { if (direction.second != -1) direction = Pair(0, 1) }) { T(text = "▼", fontSize = 16) }
+        }
+    }
+}
+
+// ----------------- Reflex Game -----------------
+@Composable
+fun ReflexGameScreen(
+    bestScore: Int,
+    onNewBest: (Int) -> Unit,
+    onBack: () -> Unit
+) {
+    var state by remember { mutableIntStateOf(0) } // 0: Idle, 1: Waiting, 2: Ready, 3: Finished
+    var startTime by remember { mutableLongStateOf(0L) }
+    var reactionMs by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(state) {
+        if (state == 1) {
+            val waitDelay = Random.nextLong(1500L, 3500L)
+            delay(waitDelay)
+            if (state == 1) {
+                state = 2
+                startTime = System.currentTimeMillis()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "REFLEX TEST", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Spacer(Modifier.height(32.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    when (state) {
+                        0 -> Color.DarkGray
+                        1 -> Pink
+                        2 -> Color(0xFF3DDC84) // Green
+                        else -> Color.DarkGray
+                    }
+                )
+                .clickable {
+                    when (state) {
+                        0 -> state = 1
+                        1 -> {
+                            // Too early
+                            state = 0
+                            reactionMs = -1
+                        }
+                        2 -> {
+                            reactionMs = (System.currentTimeMillis() - startTime).toInt()
+                            state = 3
+                            if (reactionMs > 0 && (bestScore == 0 || reactionMs < bestScore)) {
+                                onNewBest(reactionMs)
+                            }
+                        }
+                        3 -> state = 1
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            T(
+                text = when (state) {
+                    0 -> "TAP TO START"
+                    1 -> "WAIT FOR GREEN..."
+                    2 -> "TAP NOW!"
+                    else -> if (reactionMs == -1) "TOO EARLY!" else "$reactionMs ms"
+                },
+                fontSize = 18,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+// ----------------- Profile Screen -----------------
+@Composable
+fun ProfileScreen(
+    username: String,
+    name: String,
+    bio: String,
+    avatarSeed: Int,
+    followers: Int,
+    following: Int,
+    friends: Int,
+    userPosts: List<Post>,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onEditProfile: () -> Unit,
+    onOpenConnections: () -> Unit,
+    onPostClick: (Long) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        // Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Pink)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            IconButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.TopEnd)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_settings),
+                    contentDescription = "Settings",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black)
+                        .border(3.dp, Pink, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelArtView(
+                        pixelArt = generateSprite(avatarSeed, 8),
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
+                        T(text = "$followers", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        T(text = "Followers", fontSize = 11, color = Color.Gray)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
+                        T(text = "$following", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        T(text = "Following", fontSize = 11, color = Color.Gray)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
+                        T(text = "$friends", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        T(text = "Friends", fontSize = 11, color = Color.Gray)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            T(text = name, fontSize = 16, fontWeight = FontWeight.Bold)
+            T(text = "@$username", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
+            if (bio.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                T(text = bio, fontSize = 12, color = Color.Gray)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            PBtn(text = "EDIT PROFILE", modifier = Modifier.fillMaxWidth()) { onEditProfile() }
+
+            Spacer(Modifier.height(16.dp))
+
+            T(text = "My Creations", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(8.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.heightIn(max = 400.dp)
+            ) {
+                items(userPosts, key = { it.id }) { post ->
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF222222))
+                            .clickable { onPostClick(post.id) }
+                    ) {
+                        PixelArtView(pixelArt = post.pixelArt, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------- User Profile Screen -----------------
+@Composable
+fun UserProfileScreen(
+    username: String,
+    isFollowing: Boolean,
+    userPosts: List<Post>,
+    onBack: () -> Unit,
+    onToggleFollow: () -> Unit,
+    onMessageClick: () -> Unit,
+    onPostClick: (Long) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Pink)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+        }
+
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelArtView(
+                        pixelArt = generateSprite(username.hashCode(), 8),
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                T(text = "@$username", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onToggleFollow,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isFollowing) Color.DarkGray else Pink),
+                    modifier = Modifier.weight(1f),
+                    shape = RectangleShape
+                ) {
+                    T(text = if (isFollowing) "FOLLOWING" else "FOLLOW", fontSize = 12, color = Color.White)
+                }
+
+                Button(
+                    onClick = onMessageClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                    modifier = Modifier.weight(1f),
+                    shape = RectangleShape
+                ) {
+                    T(text = "MESSAGE", fontSize = 12, color = Color.White)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            T(text = "Posts", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(8.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.heightIn(max = 400.dp)
+            ) {
+                items(userPosts, key = { it.id }) { post ->
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF222222))
+                            .clickable { onPostClick(post.id) }
+                    ) {
+                        PixelArtView(pixelArt = post.pixelArt, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Edit Profile Screen -----------------
+@Composable
+fun EditProfileScreen(
+    name: String,
+    bio: String,
+    onSave: (String, String) -> Unit,
+    onBack: () -> Unit
+) {
+    var nameState by remember { mutableStateOf(name) }
+    var bioState by remember { mutableStateOf(bio) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Edit Profile", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.weight(1f))
+            PBtn(text = "SAVE") { onSave(nameState, bioState) }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        T(text = "Display Name", fontSize = 12)
+        OutlinedTextField(
+            value = nameState,
+            onValueChange = { nameState = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        T(text = "Bio", fontSize = 12)
+        OutlinedTextField(
+            value = bioState,
+            onValueChange = { bioState = it },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 3
+        )
+    }
+}
+
+// ----------------- Connections Screen -----------------
+@Composable
+fun ConnectionsScreen(
+    friends: List<String>,
+    followers: List<String>,
+    following: List<String>,
+    onBack: () -> Unit,
+    onUserClick: (String) -> Unit,
+    onRemoveFriend: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Followers, 1: Following, 2: Friends
+    val list = when (selectedTab) {
+        0 -> followers
+        1 -> following
+        else -> friends
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Connections", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf("Followers", "Following", "Friends").forEachIndexed { i, label ->
+                TextButton(onClick = { selectedTab = i }) {
+                    T(text = label, fontSize = 14, color = if (selectedTab == i) Pink else Color.Gray)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list, key = { it }) { u ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUserClick(u) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Pink),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelArtView(pixelArt = generateSprite(u.hashCode(), 8), modifier = Modifier.size(28.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    T(text = "@$u", fontSize = 14, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    if (selectedTab == 2) {
+                        OutlinedButton(onClick = { onRemoveFriend(u) }) { T(text = "REMOVE", fontSize = 10) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Notifications Screen -----------------
+@Composable
+fun NotificationsScreen(
+    requests: List<String> = emptyList(),
+    onBack: () -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Notifications", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (requests.isNotEmpty()) {
+            T(text = "Friend Requests", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(8.dp))
+            requests.forEach { req ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUserClick(req) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    T(text = "@$req wants to connect", fontSize = 12)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        T(text = "Activity", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+
+        Spacer(Modifier.height(8.dp))
+
+        SampleUsers.take(5).forEach { u ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onUserClick(u) }
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Favorite, contentDescription = "Like", tint = Pink, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                T(text = "@$u liked your pixel art", fontSize = 12)
+            }
+        }
+    }
+}
+
+// ----------------- Settings Screen -----------------
+@Composable
+fun SettingsScreen(
+    isDarkMode: Boolean,
+    onToggleDarkMode: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onOpenSubpage: (String) -> Unit,
+    onLogout: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Settings", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            T(text = "Dark Mode", fontSize = 14, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Switch(
+                checked = isDarkMode,
+                onCheckedChange = onToggleDarkMode,
+                colors = SwitchDefaults.colors(checkedThumbColor = Pink)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        listOf("Saved Posts", "Liked Posts", "Drafts", "Analytics").forEach { title ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenSubpage(title) }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                T(text = title, fontSize = 14, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.Gray)
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        PBtn(text = "LOGOUT", modifier = Modifier.fillMaxWidth()) { onLogout() }
+    }
+}
+
+// ----------------- Single Feed View Screen -----------------
+@Composable
+fun SingleFeedScreen(
+    posts: List<Post>,
+    targetPostId: Long?,
+    onBack: () -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    val post = posts.find { it.id == targetPostId } ?: posts.firstOrNull()
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Post View", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        if (post != null) {
+            PostCard(
+                post = post,
+                onUserClick = { onUserClick(post.author) },
+                onLike = { post.isLiked = !post.isLiked },
+                onRepost = { post.isReposted = !post.isReposted },
+                onSave = { post.isSaved = !post.isSaved }
+            )
+        }
+    }
+}
+
+// ----------------- Subpage Screen -----------------
+@Composable
+fun SubPageScreen(
+    title: String,
+    drafts: List<PixelDraft> = emptyList(),
+    allPosts: List<Post>,
+    onBack: () -> Unit,
+    onDeleteDraft: (PixelDraft) -> Unit = {}
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = title, fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        when (title) {
+            "Saved Posts" -> {
+                val saved = allPosts.filter { it.isSaved }
+                if (saved.isEmpty()) T(text = "No saved posts yet", fontSize = 12, color = Color.Gray)
+                else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(saved, key = { it.id }) { post ->
+                            PostCard(post = post, onUserClick = {}, onLike = {}, onRepost = {}, onSave = {})
+                        }
+                    }
+                }
+            }
+            "Liked Posts" -> {
+                val liked = allPosts.filter { it.isLiked }
+                if (liked.isEmpty()) T(text = "No liked posts yet", fontSize = 12, color = Color.Gray)
+                else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(liked, key = { it.id }) { post ->
+                            PostCard(post = post, onUserClick = {}, onLike = {}, onRepost = {}, onSave = {})
+                        }
+                    }
+                }
+            }
+            "Drafts" -> {
+                if (drafts.isEmpty()) T(text = "No drafts saved yet", fontSize = 12, color = Color.Gray)
+                else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(drafts, key = { it.id }) { draft ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PixelArtView(pixelArt = draft.pixelArt, modifier = Modifier.size(48.dp))
+                                Spacer(Modifier.width(12.dp))
+                                T(text = "${draft.kind} Draft", fontSize = 14, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.weight(1f))
+                                IconButton(onClick = { onDeleteDraft(draft) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Red)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                T(text = "No content available", fontSize = 12, color = Color.Gray)
+            }
+        }
+    }
+}
