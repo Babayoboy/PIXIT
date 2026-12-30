@@ -22,9 +22,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
 @Composable
@@ -520,6 +522,9 @@ fun PixelEditorDialog(
 
             // Side Colors / Tools panel (.cvsp)
             if (showToolsPanel) {
+                var recentColors by remember { mutableStateOf(emptyList<Int>()) }
+                val cardBorder = Color.Gray.copy(alpha = 0.4f)
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -530,58 +535,252 @@ fun PixelEditorDialog(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .width(240.dp)
-                        .background(Color(0xFF121212))
+                        .width(270.dp)
+                        .background(Color(0xFF0E0E0E))
                         .border(1.dp, Color(0xFF262626))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Save as draft card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                            .clickable {
+                                showToolsPanel = false
+                                showPostDialog = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        T(text = "Tools", fontSize = 15, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White)
-                        T(
-                            text = "✕",
-                            fontSize = 16,
-                            color = Color.Gray,
-                            modifier = Modifier.clickable { showToolsPanel = false }
+                        Text(
+                            text = "Save as draft",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            undoStack = undoStack + listOf(paintedCells)
-                            paintedCells = emptyMap()
-                            showToolsPanel = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
+                    Spacer(Modifier.height(16.dp))
+
+                    // COLORS header
+                    Text(
+                        text = "COLORS",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    // 6-column color palette card
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(15.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(15.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        T(text = "Clear canvas", fontSize = 12, color = Color.White)
-                    }
-
-                    T(text = "Colors", fontSize = 13, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.Gray)
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PixelPalette.chunked(4).forEachIndexed { rowIdx, rowColors ->
+                        PixelPalette.chunked(6).forEachIndexed { rowIdx, rowColors ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 rowColors.forEachIndexed { colIdx, color ->
-                                    val idx = rowIdx * 4 + colIdx
+                                    val idx = rowIdx * 6 + colIdx
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .weight(1f)
+                                            .aspectRatio(1f)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(color)
                                             .border(
-                                                width = if (tool == "draw" && selectedColorIdx == idx) 3.dp else 1.dp,
+                                                width = if (tool == "draw" && selectedColorIdx == idx) 2.5.dp else 1.dp,
                                                 color = if (tool == "draw" && selectedColorIdx == idx) Color.White else Color(0xFF333333),
                                                 shape = RoundedCornerShape(8.dp)
                                             )
+                                            .clickable {
+                                                selectedColorIdx = idx
+                                                tool = "draw"
+                                                recentColors = (listOf(idx) + recentColors.filter { it != idx }).take(6)
+                                                showToolsPanel = false
+                                            }
+                                    )
+                                }
+                                repeat(6 - rowColors.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Create your own card (expands HSV color wheel)
+                    var showColorWheel by remember { mutableStateOf(false) }
+                    var customHue by remember { mutableFloatStateOf(330f) }
+                    var customSat by remember { mutableFloatStateOf(0.75f) }
+                    var customVal by remember { mutableFloatStateOf(1f) }
+                    val pickedColor = Color.hsv(customHue, customSat, customVal)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                            .clickable { showColorWheel = !showColorWheel }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Create your own",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (showColorWheel) "↓" else "→",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (showColorWheel) {
+                        Spacer(Modifier.height(16.dp))
+                        // Interactive HSV Color Wheel
+                        Canvas(
+                            modifier = Modifier
+                                .size(170.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .pointerInput(Unit) {
+                                    detectTapGestures { offset ->
+                                        val cx = size.width / 2f
+                                        val cy = size.height / 2f
+                                        val dx = offset.x - cx
+                                        val dy = offset.y - cy
+                                        val r = minOf(cx, cy)
+                                        val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtMost(r)
+                                        val angle = ((Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
+                                        customHue = angle
+                                        customSat = (dist / r).coerceIn(0f, 1f)
+                                    }
+                                }
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, _ ->
+                                        val cx = size.width / 2f
+                                        val cy = size.height / 2f
+                                        val dx = change.position.x - cx
+                                        val dy = change.position.y - cy
+                                        val r = minOf(cx, cy)
+                                        val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtMost(r)
+                                        val angle = ((Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
+                                        customHue = angle
+                                        customSat = (dist / r).coerceIn(0f, 1f)
+                                    }
+                                }
+                        ) {
+                            val sweepColors = List(13) { i ->
+                                Color.hsv(((i * 30) % 360).toFloat(), 1f, customVal)
+                            }
+                            drawCircle(
+                                brush = androidx.compose.ui.graphics.Brush.sweepGradient(sweepColors)
+                            )
+                            drawCircle(
+                                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                    colors = listOf(Color.White.copy(alpha = customVal), Color.Transparent)
+                                )
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Value / Brightness Slider
+                        Slider(
+                            value = customVal,
+                            onValueChange = { customVal = it },
+                            valueRange = 0.05f..1f,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.Gray,
+                                activeTrackColor = Color(0xFF2F80ED),
+                                inactiveTrackColor = Color.White
+                            )
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        // Picked color pill preview
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .size(width = 48.dp, height = 22.dp)
+                                .clip(CircleShape)
+                                .background(pickedColor)
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable {
+                                    // Select closest palette swatch and close
+                                    var bestIdx = 0
+                                    var bestDist = Float.MAX_VALUE
+                                    PixelPalette.forEachIndexed { idx, c ->
+                                        val dr = c.red - pickedColor.red
+                                        val dg = c.green - pickedColor.green
+                                        val db = c.blue - pickedColor.blue
+                                        val d = dr * dr + dg * dg + db * db
+                                        if (d < bestDist) {
+                                            bestDist = d
+                                            bestIdx = idx
+                                        }
+                                    }
+                                    selectedColorIdx = bestIdx
+                                    tool = "draw"
+                                    recentColors = (listOf(bestIdx) + recentColors.filter { it != bestIdx }).take(6)
+                                    showToolsPanel = false
+                                }
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    // RECENT header
+                    Text(
+                        text = "RECENT",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    // Recent colors card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(15.dp))
+                            .border(1.dp, cardBorder, RoundedCornerShape(15.dp))
+                            .padding(horizontal = 14.dp, vertical = 16.dp)
+                    ) {
+                        if (recentColors.isEmpty()) {
+                            Text(
+                                text = "No colors used yet",
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 13.sp
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                recentColors.forEach { idx ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(PixelPalette[idx])
+                                            .border(1.dp, Color(0xFF333333), RoundedCornerShape(7.dp))
                                             .clickable {
                                                 selectedColorIdx = idx
                                                 tool = "draw"

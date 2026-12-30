@@ -47,19 +47,21 @@ val GhostPixelArt = PixelArt(
     )
 )
 
-val OrangeAvatarPixelArt = PixelArt(
+val HappyPersonPixelArt = PixelArt(
     size = 8,
     pixels = listOf(
-        0,0,7,7,7,7,0,0,
-        0,7,7,7,7,7,7,0,
-        7,7,0,7,7,0,7,7,
-        7,7,0,7,7,0,7,7,
-        7,7,7,7,7,7,7,7,
-        7,7,7,0,0,7,7,7,
-        0,7,7,7,7,7,7,0,
-        0,0,7,7,7,7,0,0
+        -1,-1, 8, 8, 8, 8,-1,-1,
+        -1, 8, 8, 8, 8, 8, 8,-1,
+         8, 8, 0, 8, 8, 0, 8, 8,
+         8, 8, 8, 8, 8, 8, 8, 8,
+         8, 0, 8, 8, 8, 8, 0, 8,
+         8, 8, 0, 0, 0, 0, 8, 8,
+        -1, 8, 8, 8, 8, 8, 8,-1,
+        -1,-1, 8, 8, 8, 8,-1,-1
     )
 )
+
+val OrangeAvatarPixelArt = HappyPersonPixelArt
 
 val GreenCollectible1 = PixelArt(
     size = 12,

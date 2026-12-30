@@ -232,7 +232,10 @@ data class ProfileUiState(
     val followingCount: Int = 0,
     val friendsCount: Int = 3,
     val postsCount: Int = 0,
-    val avatarPixelArt: PixelArt = OrangeAvatarPixelArt,
+    val avatarPixelArt: PixelArt = HappyPersonPixelArt,
+    val bannerPixelArt: PixelArt? = null,
+    val savedPfps: List<PixelArt> = emptyList(),
+    val savedBanners: List<PixelArt> = emptyList(),
     val bannerStyle: ProfileBannerStyle = ProfileBannerStyle.DefaultGradient,
     val userPosts: List<Post> = emptyList(),
     val reposts: List<Post> = emptyList(),
@@ -937,7 +940,7 @@ fun ProfileEditSheet(
             // Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 ProfileActionButton(
                     text = "Cancel",
@@ -1397,6 +1400,8 @@ fun ProfileScreen(
     onBack: () -> Unit = {},
     onPostClick: (Post) -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
+    onCreatePfp: () -> Unit = {},
+    onCreateBanner: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
     PixitProfileTheme(darkTheme = state.isDarkMode) {
@@ -1425,9 +1430,7 @@ fun ProfileScreen(
                     onEditBanner = {
                         onStateChange(state.copy(toastMessage = "Banner editor opened"))
                     },
-                    onAvatarClick = {
-                        onStateChange(state.copy(isPixelCanvasOpen = true))
-                    },
+                    onAvatarClick = { },
                     onFollowersClick = {
                         onStateChange(state.copy(toastMessage = "Followers list"))
                     },
@@ -1510,7 +1513,15 @@ fun ProfileScreen(
                     },
                     onActionToast = { msg ->
                         onStateChange(state.copy(toastMessage = msg))
-                    }
+                    },
+                    onSelectPfp = { art ->
+                        onStateChange(state.copy(avatarPixelArt = art, toastMessage = "Profile picture updated!"))
+                    },
+                    onSelectBanner = { art ->
+                        onStateChange(state.copy(bannerPixelArt = art, toastMessage = "Banner updated!"))
+                    },
+                    onCreatePfp = onCreatePfp,
+                    onCreateBanner = onCreateBanner
                 )
             }
 
@@ -1597,10 +1608,18 @@ fun ProfileEditPage(
     state: ProfileUiState,
     onBack: () -> Unit,
     onSave: (name: String, bio: String) -> Unit,
-    onActionToast: (String) -> Unit = {}
+    onActionToast: (String) -> Unit = {},
+    onSelectPfp: (PixelArt) -> Unit = {},
+    onSelectBanner: (PixelArt?) -> Unit = {},
+    onCreatePfp: () -> Unit = {},
+    onCreateBanner: () -> Unit = {}
 ) {
     var name by remember(state.name) { mutableStateOf(state.name) }
     var bio by remember(state.bio) { mutableStateOf(state.bio) }
+    var showPickerSheet by remember { mutableStateOf(false) }
+    var showPfpPicker by remember { mutableStateOf(false) }
+    var showBannerPicker by remember { mutableStateOf(false) }
+    val pickerViewModel = remember { ProfilePickerViewModel() }
 
     val bg = if (state.isDarkMode) Color.Black else Color.White
     val fg = if (state.isDarkMode) Color.White else Color.Black
@@ -1615,30 +1634,37 @@ fun ProfileEditPage(
             .background(bg)
             .verticalScroll(rememberScrollState())
     ) {
-        // Full-bleed banner with overlapping avatar
+        // Full-bleed banner (.pbn: height 96dp) with overlapping avatar (.phd: margin-top -22dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(176.dp)
+                .height(170.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(96.dp)
                     .background(bannerBrush)
+                    .clickable { showBannerPicker = true }
             ) {
-                // Top-left back button
+                state.bannerPixelArt?.let { bannerArt ->
+                    PixelArtView(
+                        pixelArt = bannerArt,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                // Top-left back button (left: 16dp)
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 6.dp, top = 8.dp)
+                        .padding(start = 8.dp, top = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = "Back",
                         tint = Color.White,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
 
@@ -1649,7 +1675,7 @@ fun ProfileEditPage(
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.35f))
-                        .clickable { onActionToast("Edit banner coming soon") },
+                        .clickable { showBannerPicker = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1689,7 +1715,7 @@ fun ProfileEditPage(
                     .clip(CircleShape)
                     .background(bg)
                     .border(3.dp, bg, CircleShape)
-                    .clickable { onActionToast("Edit avatar coming soon") },
+                    .clickable { showPfpPicker = true },
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1707,7 +1733,7 @@ fun ProfileEditPage(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center
@@ -1716,7 +1742,7 @@ fun ProfileEditPage(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Edit Avatar",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -1738,7 +1764,7 @@ fun ProfileEditPage(
             )
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it },
+                onValueChange = { if (it.length <= 24) name = it },
                 singleLine = true,
                 shape = RoundedCornerShape(15.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -1763,7 +1789,7 @@ fun ProfileEditPage(
             )
             OutlinedTextField(
                 value = bio,
-                onValueChange = { bio = it },
+                onValueChange = { if (it.length <= 120) bio = it },
                 placeholder = {
                     Text(
                         text = "Write something about you",
@@ -1788,45 +1814,263 @@ fun ProfileEditPage(
 
             Spacer(Modifier.height(22.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, outlineColor, CircleShape)
+                    .clickable { showPickerSheet = true },
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, outlineColor, CircleShape)
-                        .clickable { onActionToast("Trophies") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Trophies",
-                        color = fg,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, outlineColor, CircleShape)
-                        .clickable { onActionToast("Stickers") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Stickers",
-                        color = fg,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Text(
+                    text = "Trophies & Stickers",
+                    color = fg,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(Modifier.height(32.dp))
+        }
+    }
+
+    if (showPickerSheet) {
+        ProfileCustomizationSheet(
+            viewModel = pickerViewModel,
+            isDarkMode = state.isDarkMode,
+            onDismiss = { showPickerSheet = false },
+            onSaved = { onActionToast("Profile display saved!") }
+        )
+    }
+
+    if (showPfpPicker) {
+        PfpPickerSheet(
+            currentPfp = state.avatarPixelArt,
+            savedPfps = state.savedPfps,
+            isDarkMode = state.isDarkMode,
+            onSelect = { art ->
+                showPfpPicker = false
+                onSelectPfp(art)
+            },
+            onCreateNew = {
+                showPfpPicker = false
+                onCreatePfp()
+            },
+            onDismiss = { showPfpPicker = false }
+        )
+    }
+
+    if (showBannerPicker) {
+        BannerPickerSheet(
+            currentBanner = state.bannerPixelArt,
+            savedBanners = state.savedBanners,
+            isDarkMode = state.isDarkMode,
+            onSelect = { art ->
+                showBannerPicker = false
+                onSelectBanner(art)
+            },
+            onCreateNew = {
+                showBannerPicker = false
+                onCreateBanner()
+            },
+            onDismiss = { showBannerPicker = false }
+        )
+    }
+}
+
+@Composable
+private fun PfpPickerSheet(
+    currentPfp: PixelArt,
+    savedPfps: List<PixelArt>,
+    isDarkMode: Boolean,
+    onSelect: (PixelArt) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cardBg = if (isDarkMode) Color(0xFF141414) else Color.White
+    val fg = if (isDarkMode) Color.White else Color.Black
+    val options = listOf(HappyPersonPixelArt) + savedPfps
+    val rows = options.chunked(4)
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(cardBg)
+                .border(1.dp, Color.Gray.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Edit profile picture",
+                color = fg.copy(alpha = 0.85f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        rowItems.forEach { art ->
+                            val isSelected = art == currentPfp
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) fg else Color.Gray.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                                    .padding(if (isSelected) 3.dp else 0.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSelect(art) }
+                            ) {
+                                PixelArtView(pixelArt = art, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        repeat(4 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            Text(
+                text = "Create your own",
+                color = fg,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onCreateNew)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = "Close",
+                color = fg.copy(alpha = 0.6f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BannerPickerSheet(
+    currentBanner: PixelArt?,
+    savedBanners: List<PixelArt>,
+    isDarkMode: Boolean,
+    onSelect: (PixelArt?) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cardBg = if (isDarkMode) Color(0xFF141414) else Color.White
+    val fg = if (isDarkMode) Color.White else Color.Black
+    val defaultBrush = Brush.linearGradient(
+        colors = listOf(Color(0xFF9C2C55), Color(0xFFB55F33), Color(0xFF9E8724))
+    )
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(cardBg)
+                .border(1.dp, Color.Gray.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Edit banner",
+                color = fg.copy(alpha = 0.85f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(16.dp))
+
+            // Default gradient option
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(
+                        width = if (currentBanner == null) 2.5.dp else 1.dp,
+                        color = if (currentBanner == null) fg else Color.Gray.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .padding(if (currentBanner == null) 3.dp else 0.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(defaultBrush)
+                    .clickable { onSelect(null) }
+            )
+
+            savedBanners.forEach { art ->
+                Spacer(Modifier.height(10.dp))
+                val isSelected = currentBanner == art
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) fg else Color.Gray.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(if (isSelected) 3.dp else 0.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(art) }
+                ) {
+                    PixelArtView(pixelArt = art, modifier = Modifier.fillMaxSize())
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            Text(
+                text = "Create your own",
+                color = fg,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onCreateNew)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = "Close",
+                color = fg.copy(alpha = 0.6f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
     }
 }

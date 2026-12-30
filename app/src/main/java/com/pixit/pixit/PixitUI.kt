@@ -94,9 +94,15 @@ fun PixitApp(onLogout: () -> Unit) {
     var myBio by remember { mutableStateOf("pixels & coffee ☕ | 8-bit lover") }
     val myUsername = "me"
     val avatarSeed = 99
+    var showCreateMenu by remember { mutableStateOf(false) }
+    var showMessagesMenu by remember { mutableStateOf(false) }
     var showCreateEditor by remember { mutableStateOf(false) }
     var createEditorKind by remember { mutableStateOf("Post") }
     var coDrawTargetUser by remember { mutableStateOf<String?>(null) }
+    val savedPfps = remember { mutableStateListOf<PixelArt>() }
+    val savedBanners = remember { mutableStateListOf<PixelArt>() }
+    var selectedPfp by remember { mutableStateOf(HappyPersonPixelArt) }
+    var selectedBanner by remember { mutableStateOf<PixelArt?>(null) }
 
     val allPosts = (myPosts + posts).sortedByDescending { it.timestamp }
 
@@ -133,19 +139,20 @@ fun PixitApp(onLogout: () -> Unit) {
                                         .clickable { currentView = "profile" },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.default_pfp),
-                                        contentDescription = "Profile",
-                                        modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    PixelArtView(
+                                        pixelArt = selectedPfp,
+                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
                                     )
                                 }
 
-                                // Center: pixit logo
+                                // Center: pixit logo (or messages wordmark on tab 3)
                                 Image(
-                                    painter = painterResource(R.drawable.ic_pixit_logo),
-                                    contentDescription = "Pixit",
-                                    modifier = Modifier.height(26.dp),
+                                    painter = painterResource(
+                                        if (currentTab == 3) R.drawable.ic_messages_header
+                                        else R.drawable.ic_pixit_logo
+                                    ),
+                                    contentDescription = if (currentTab == 3) "messages" else "Pixit",
+                                    modifier = Modifier.height(if (currentTab == 3) 24.dp else 26.dp),
                                     colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White)
                                 )
 
@@ -155,12 +162,118 @@ fun PixitApp(onLogout: () -> Unit) {
                                         .align(Alignment.CenterEnd)
                                         .size(30.dp)
                                         .clickable {
-                                            unreadCount = 0
-                                            currentView = "notifications"
+                                            if (currentTab == 3) {
+                                                showMessagesMenu = true
+                                            } else {
+                                                unreadCount = 0
+                                                currentView = "notifications"
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (unreadCount > 0) {
+                                    if (currentTab == 3) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_nav_list),
+                                            contentDescription = "Options",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        DropdownMenu(
+                                            expanded = showMessagesMenu,
+                                            onDismissRequest = { showMessagesMenu = false },
+                                            modifier = Modifier
+                                                .width(200.dp)
+                                                .background(if (isDarkMode) Color(0xFF0A0A0A) else Color.White)
+                                                .border(
+                                                    1.dp,
+                                                    Color.Gray.copy(alpha = 0.28f),
+                                                    RoundedCornerShape(18.dp)
+                                                ),
+                                            shape = RoundedCornerShape(18.dp)
+                                        ) {
+                                            val dmUnread = friends.count { u ->
+                                                chats[u]?.lastOrNull()?.let { it.sender != "me" } == true
+                                            }
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "All",
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isDarkMode) Color.White else Color.Black
+                                                    )
+                                                },
+                                                onClick = { showMessagesMenu = false }
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Unread",
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (isDarkMode) Color.White else Color.Black
+                                                        )
+                                                        Text(
+                                                            text = "$dmUnread",
+                                                            fontSize = 14.sp,
+                                                            color = Color.Gray
+                                                        )
+                                                    }
+                                                },
+                                                onClick = { showMessagesMenu = false }
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Requests",
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (isDarkMode) Color.White else Color.Black
+                                                        )
+                                                        Text(
+                                                            text = "${sentRequests.size}",
+                                                            fontSize = 14.sp,
+                                                            color = Color.Gray
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    showMessagesMenu = false
+                                                    currentView = "notifications"
+                                                }
+                                            )
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                                thickness = 1.dp,
+                                                color = Color.Gray.copy(alpha = 0.2f)
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Mark all as read",
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (isDarkMode) Color.White else Color.Black
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMessagesMenu = false
+                                                    unreadCount = 0
+                                                    Toast.makeText(context, "All marked as read", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    } else if (unreadCount > 0) {
                                         val bellTransition = rememberInfiniteTransition(label = "bellRing")
                                         val bellRotation by bellTransition.animateFloat(
                                             initialValue = 0f,
@@ -227,7 +340,7 @@ fun PixitApp(onLogout: () -> Unit) {
                 ) {
                     when (val view = currentView) {
                         "profile" -> {
-                            var profileState by remember(myName, myBio, isDarkMode) {
+                            var profileState by remember(myName, myBio, isDarkMode, selectedPfp, selectedBanner, savedPfps.size, savedBanners.size) {
                                 mutableStateOf(
                                     ProfileUiState(
                                         username = myUsername,
@@ -238,6 +351,10 @@ fun PixitApp(onLogout: () -> Unit) {
                                         followingCount = following.size,
                                         postsCount = allPosts.count { it.author == "me" },
                                         userPosts = allPosts.filter { it.author == "me" },
+                                        avatarPixelArt = selectedPfp,
+                                        bannerPixelArt = selectedBanner,
+                                        savedPfps = savedPfps.toList(),
+                                        savedBanners = savedBanners.toList(),
                                         isDarkMode = isDarkMode,
                                         isOwnProfile = true,
                                         floatingNavVisible = !isNavHiddenByScroll
@@ -251,10 +368,20 @@ fun PixitApp(onLogout: () -> Unit) {
                                     if (newState.name != myName) myName = newState.name
                                     if (newState.bio != myBio) myBio = newState.bio
                                     if (newState.isDarkMode != isDarkMode) isDarkMode = newState.isDarkMode
+                                    if (newState.avatarPixelArt != selectedPfp) selectedPfp = newState.avatarPixelArt
+                                    if (newState.bannerPixelArt != selectedBanner) selectedBanner = newState.bannerPixelArt
                                 },
                                 onBack = { currentView = null },
                                 onPostClick = { post -> currentView = "feed:${post.id}" },
                                 onOpenSettings = { currentView = "settings" },
+                                onCreatePfp = {
+                                    createEditorKind = "Pfp"
+                                    showCreateEditor = true
+                                },
+                                onCreateBanner = {
+                                    createEditorKind = "Banner"
+                                    showCreateEditor = true
+                                },
                                 onLogout = onLogout
                             )
                         }
@@ -492,8 +619,7 @@ fun PixitApp(onLogout: () -> Unit) {
                                 modifier = Modifier
                                     .size(width = 44.dp, height = 46.dp)
                                     .clickable(enabled = navVisible) {
-                                        createEditorKind = "Post"
-                                        showCreateEditor = true
+                                        showCreateMenu = true
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -548,6 +674,19 @@ fun PixitApp(onLogout: () -> Unit) {
                 }
             }
 
+            // Create Options Bottom Sheet
+            if (showCreateMenu) {
+                CreateOptionsSheet(
+                    isDarkMode = isDarkMode,
+                    onDismiss = { showCreateMenu = false },
+                    onSelect = { kind ->
+                        showCreateMenu = false
+                        createEditorKind = kind
+                        showCreateEditor = true
+                    }
+                )
+            }
+
             // Create Sheet Dialog / Editor
             if (showCreateEditor) {
                 PixelEditorDialog(
@@ -555,11 +694,24 @@ fun PixitApp(onLogout: () -> Unit) {
                     onDismiss = { showCreateEditor = false },
                     onComplete = { art, caption, isEph, category ->
                         showCreateEditor = false
-                        if (createEditorKind == "Co-draw" && coDrawTargetUser != null) {
-                            val list = chats.getOrPut(coDrawTargetUser!!) { mutableStateListOf() }
-                            list.add(ChatMessage(sender = "me", pixelArt = art))
-                            Toast.makeText(context, "Co-draw sent!", Toast.LENGTH_SHORT).show()
-                        } else {
+                        when {
+                            createEditorKind == "Co-draw" && coDrawTargetUser != null -> {
+                                val list = chats.getOrPut(coDrawTargetUser!!) { mutableStateListOf() }
+                                list.add(ChatMessage(sender = "me", pixelArt = art))
+                                Toast.makeText(context, "Co-draw sent!", Toast.LENGTH_SHORT).show()
+                            }
+                            createEditorKind == "Sticker" -> {
+                                Toast.makeText(context, "Sticker saved!", Toast.LENGTH_SHORT).show()
+                            }
+                            createEditorKind == "Pfp" -> {
+                                savedPfps.add(art)
+                                Toast.makeText(context, "PFP saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                            }
+                            createEditorKind == "Banner" -> {
+                                savedBanners.add(art)
+                                Toast.makeText(context, "Banner saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                            }
+                            else -> {
                             val newPost = Post(
                                 id = System.currentTimeMillis(),
                                 author = "me",
@@ -574,11 +726,116 @@ fun PixitApp(onLogout: () -> Unit) {
                             Toast.makeText(context, "Posted to Pixit!", Toast.LENGTH_SHORT).show()
                             currentTab = 0
                             currentView = null
+                            }
                         }
                     }
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateOptionsSheet(
+    isDarkMode: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    val sheetBg = if (isDarkMode) Color(0xFF0E0E0E) else Color.White
+    val fg = if (isDarkMode) Color.White else Color.Black
+    val rowDivider = Color.Gray.copy(alpha = 0.2f)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = sheetBg,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            CreateOptionRow(
+                icon = Icons.Default.Add,
+                label = "Create post",
+                textColor = fg,
+                onClick = { onSelect("Post") }
+            )
+            HorizontalDivider(thickness = 1.dp, color = rowDivider)
+            CreateOptionRow(
+                icon = Icons.Default.Face,
+                label = "Create sticker",
+                textColor = fg,
+                onClick = { onSelect("Sticker") }
+            )
+            HorizontalDivider(thickness = 1.dp, color = rowDivider)
+            CreateOptionRow(
+                icon = Icons.Default.Person,
+                label = "Create pfp",
+                textColor = fg,
+                onClick = { onSelect("Pfp") }
+            )
+            HorizontalDivider(thickness = 1.dp, color = rowDivider)
+            CreateOptionRow(
+                icon = Icons.Default.Edit,
+                label = "Create banner",
+                textColor = fg,
+                onClick = { onSelect("Banner") }
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color.Gray.copy(alpha = 0.4f), CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Cancel",
+                    color = fg,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    textColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 16.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = textColor,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -634,11 +891,8 @@ fun PostCard(
                     .clickable { onUserClick() },
                 contentAlignment = Alignment.Center
             ) {
-                val avatarArt = remember(post.author) {
-                    generateSprite(if (post.author == "me") 99 else post.author.hashCode(), 8)
-                }
                 PixelArtView(
-                    pixelArt = avatarArt,
+                    pixelArt = HappyPersonPixelArt,
                     modifier = Modifier.size(32.dp)
                 )
             }
@@ -827,53 +1081,67 @@ fun ExploreScreen(
 fun ChatListScreen(
     friends: List<String>,
     chats: Map<String, List<ChatMessage>>,
-    onOpenChat: (String) -> Unit
+    onOpenChat: (String) -> Unit,
+    avatarPixelArt: PixelArt = HappyPersonPixelArt,
+    onProfileClick: () -> Unit = {}
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val fg = MaterialTheme.colorScheme.onBackground
+    val bg = MaterialTheme.colorScheme.background
+    val lineColor = if (bg == Color.Black) Color(0xFF1A1A1A) else Color(0xFFECECEC)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
     ) {
-        item {
-            T(text = "Direct Messages", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
-            Spacer(Modifier.height(4.dp))
-        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(friends, key = { it }) { user ->
+                val userMsgs = chats[user]
+                val hasUnread = userMsgs?.lastOrNull()?.let { it.sender != "me" } == true
 
-        items(friends, key = { it }) { user ->
-            val userMsgs = chats[user]
-            val lastMsg = userMsgs?.lastOrNull()?.text ?: "Start a co-draw chat!"
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onOpenChat(user) }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Pink),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clickable { onOpenChat(user) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PixelArtView(
-                        pixelArt = generateSprite(user.hashCode(), 8),
-                        modifier = Modifier.size(34.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF262626)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelArtView(
+                            pixelArt = HappyPersonPixelArt,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Spacer(Modifier.width(16.dp))
+
+                    Text(
+                        text = user,
+                        color = fg,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
+
+                    if (hasUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Pink)
+                        )
+                    }
                 }
-
-                Spacer(Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    T(text = "@$user", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(2.dp))
-                    T(text = lastMsg, fontSize = 12, fontWeight = FontWeight.Normal, color = Color.Gray)
-                }
-
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open", tint = Color.Gray)
             }
         }
     }
@@ -978,51 +1246,84 @@ fun GamesScreen(
     reflexBest: Int,
     onOpenGame: (String) -> Unit
 ) {
+    val fg = MaterialTheme.colorScheme.onBackground
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        T(text = "Pixel Arcade 👾", fontSize = 18, fontWeight = FontWeight.Bold, color = Pink)
+        Text(
+            text = "PIXEL ARCADE",
+            color = fg,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.5.sp
+        )
 
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onOpenGame("snake") },
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                T(text = "🐍 SNAKE", fontSize = 16, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                T(text = "Best: $snakeBest", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
-            }
-        }
+        Spacer(Modifier.height(10.dp))
 
-        Card(
+        GameOptionRow(
+            title = "SNAKE",
+            trailing = "best $snakeBest",
+            enabled = true,
+            textColor = fg,
+            onClick = { onOpenGame("snake") }
+        )
+        GameOptionRow(
+            title = "REFLEX",
+            trailing = "best $reflexBest",
+            enabled = true,
+            textColor = fg,
+            onClick = { onOpenGame("reflex") }
+        )
+        GameOptionRow(
+            title = "TETRIS",
+            trailing = "soon",
+            enabled = false,
+            textColor = fg,
+            onClick = {}
+        )
+    }
+}
+
+@Composable
+private fun GameOptionRow(
+    title: String,
+    trailing: String,
+    enabled: Boolean,
+    textColor: Color,
+    onClick: () -> Unit
+) {
+    val rowAlpha = if (enabled) 1f else 0.45f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_games),
+            contentDescription = null,
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onOpenGame("reflex") },
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                T(text = "⚡ REFLEX", fontSize = 16, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                T(text = "Best: $reflexBest ms", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
-            }
-        }
+                .size(38.dp)
+                .graphicsLayer { alpha = rowAlpha }
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = title,
+            color = textColor.copy(alpha = rowAlpha),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = trailing,
+            color = Pink.copy(alpha = rowAlpha),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
