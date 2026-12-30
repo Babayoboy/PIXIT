@@ -131,6 +131,7 @@ body.dark .mmc.cfc{background:#0b0b0b}
 body:not(.dark) .cbtn .ni.lst{filter:drop-shadow(.7px 0 0 currentColor) drop-shadow(-.7px 0 0 currentColor) drop-shadow(0 .7px 0 currentColor) drop-shadow(0 -.7px 0 currentColor)}
 .crow{transition:background .15s;border-radius:0;margin:0 -12px;padding:9px 12px}.crow.prs,.crow:active{background:rgba(128,128,128,.08)}
 main.profv{padding-bottom:24px}
+}
 main.profv .b{border:0;border-radius:18px;background:var(--gr);padding:7px 14px}
 main.profv canvas.pg,main.profv canvas.av,main.profv canvas.s{border:0}
 main.profv .sw{border:0}
@@ -296,7 +297,7 @@ const rnd=s=>()=>(s=Math.imul(s^s>>>15,s|1),s^=s+Math.imul(s^s>>>7,s|61),((s^s>>
 const hash=s=>[...s].reduce((a,c)=>a*31+c.charCodeAt(0)|0,7);
 function sprite(seed,n=12){const r=rnd(seed+1),c=2+Math.floor(r()*6),l=Array(n*n).fill(-1);for(let y=0;y<n;y++)for(let x=0;x<n/2;x++)if(r()<.5)l[y*n+x]=l[y*n+n-1-x]=c;return l}
 const blank=n=>Array(n*n).fill(-1);
-let S=JSON.parse(localStorage.pixit||'null')||{dark:true,tab:0,friends:['mochi','byte','glitch'],avatar:sprite(777,8),best:{snake:0,reflex:0},mine:[]};
+let S=JSON.parse(localStorage.pixit||'null')||{dark:true,tab:0,friends:['mochi','byte','glitch'],avatar:sprite(777,8)let S=JSON.parse(localStorage.pixit||'null')||{dark:true,tab:0,friends:['mochi','byte','glitch'],avatar:sprite(777,8),best:{snake:0,reflex:0},mine:[]};
 S.hist=S.hist||[];S.read=S.read||{};S.dec={};S.cf='all';S.sf=0;S.tab=0;S.view=null;S.unread=3;S.c=2;S.q='';S.f='All';S.chats={};S.eph=false;S.cat='Avatars';
 const save=()=>localStorage.pixit=JSON.stringify({dark:S.dark,friends:S.friends,avatar:S.avatar,best:S.best,mine:S.mine,hist:S.hist,read:S.read,name:S.name,un:S.un,bio:S.bio,banner:S.banner,avatarPre:S.avatarPre,avatarUp:S.avatarUp,showT:S.showT,showC:S.showC,rps:S.rps,hidc:S.hidc,bellOff:S.bellOff,pfps:S.pfps,stickers:S.stickers,sent:S.sent,notifs:S.notifs,hideFriends:S.hideFriends,followers:S.followers,following:S.following,drafts:S.drafts});
 const base=USERS.map((u,i)=>({id:i,a:u,px:sprite(i+1),likes:i==0?5:(i==1?42:Math.floor(rnd(i+3)()*300)+5),t:Date.now()-(i==0?7:i==1?35:(i+1)*45)*6e4,eph:i%4==3,cat:CATS[i%3],liked:0}));

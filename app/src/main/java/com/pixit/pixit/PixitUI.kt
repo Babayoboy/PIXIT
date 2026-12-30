@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -33,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -211,7 +214,7 @@ fun PixitApp(onLogout: () -> Unit) {
                                     }
                                 }
                             }
-                            HorizontalDivider(color = Color(0xFF141414), thickness = 1.dp)
+                            HorizontalDivider(color = Color(0xFF141414), thickness = 0.75.dp)
                         }
                     }
                 }
@@ -223,21 +226,38 @@ fun PixitApp(onLogout: () -> Unit) {
                         .nestedScroll(nestedScrollConnection)
                 ) {
                     when (val view = currentView) {
-                        "profile" -> ProfileScreen(
-                            username = myUsername,
-                            name = myName,
-                            bio = myBio,
-                            avatarSeed = avatarSeed,
-                            followers = followers.size,
-                            following = following.size,
-                            friends = friends.size,
-                            userPosts = allPosts.filter { it.author == "me" },
-                            onBack = { currentView = null },
-                            onOpenSettings = { currentView = "settings" },
-                            onEditProfile = { currentView = "editprofile" },
-                            onOpenConnections = { currentView = "connections" },
-                            onPostClick = { postId -> currentView = "feed:$postId" }
-                        )
+                        "profile" -> {
+                            var profileState by remember(myName, myBio, isDarkMode) {
+                                mutableStateOf(
+                                    ProfileUiState(
+                                        username = myUsername,
+                                        name = myName,
+                                        handle = "@$myUsername",
+                                        bio = myBio,
+                                        followersCount = followers.size,
+                                        followingCount = following.size,
+                                        postsCount = allPosts.count { it.author == "me" },
+                                        userPosts = allPosts.filter { it.author == "me" },
+                                        isDarkMode = isDarkMode,
+                                        isOwnProfile = true,
+                                        floatingNavVisible = !isNavHiddenByScroll
+                                    )
+                                )
+                            }
+                            ProfileScreen(
+                                state = profileState,
+                                onStateChange = { newState ->
+                                    profileState = newState
+                                    if (newState.name != myName) myName = newState.name
+                                    if (newState.bio != myBio) myBio = newState.bio
+                                    if (newState.isDarkMode != isDarkMode) isDarkMode = newState.isDarkMode
+                                },
+                                onBack = { currentView = null },
+                                onPostClick = { post -> currentView = "feed:${post.id}" },
+                                onOpenSettings = { currentView = "settings" },
+                                onLogout = onLogout
+                            )
+                        }
                         "settings" -> SettingsScreen(
                             isDarkMode = isDarkMode,
                             onToggleDarkMode = { isDarkMode = it },
@@ -272,17 +292,39 @@ fun PixitApp(onLogout: () -> Unit) {
                         else -> {
                             if (view != null && view.startsWith("user:")) {
                                 val targetUser = view.removePrefix("user:")
-                                UserProfileScreen(
-                                    username = targetUser,
-                                    isFollowing = following.contains(targetUser),
-                                    userPosts = allPosts.filter { it.author == targetUser },
-                                    onBack = { currentView = null },
-                                    onToggleFollow = {
-                                        if (following.contains(targetUser)) following.remove(targetUser)
-                                        else following.add(targetUser)
+                                val targetPosts = allPosts.filter { it.author == targetUser }
+                                var otherProfileState by remember(targetUser, isDarkMode, following.contains(targetUser)) {
+                                    mutableStateOf(
+                                        ProfileUiState(
+                                            isOwnProfile = false,
+                                            name = targetUser,
+                                            handle = "@${targetUser.lowercase().replace(" ", "")}",
+                                            bio = "Pixel artist on Pixit ✨",
+                                            postsCount = targetPosts.size,
+                                            followersCount = 128 + targetPosts.size * 7,
+                                            followingCount = 64,
+                                            friendsCount = 12,
+                                            isDarkMode = isDarkMode,
+                                            isFollowing = following.contains(targetUser),
+                                            userPosts = targetPosts
+                                        )
+                                    )
+                                }
+                                ProfileScreen(
+                                    state = otherProfileState,
+                                    onStateChange = { newState ->
+                                        if (newState.isFollowing != otherProfileState.isFollowing) {
+                                            if (newState.isFollowing) following.add(targetUser)
+                                            else following.remove(targetUser)
+                                        }
+                                        if (newState.toastMessage == "Opening chat...") {
+                                            currentView = "chat:$targetUser"
+                                        } else {
+                                            otherProfileState = newState
+                                        }
                                     },
-                                    onMessageClick = { currentView = "chat:$targetUser" },
-                                    onPostClick = { postId -> currentView = "feed:$postId" }
+                                    onBack = { currentView = null },
+                                    onPostClick = { post -> currentView = "feed:${post.id}" }
                                 )
                             } else if (view != null && view.startsWith("chat:")) {
                                 val targetUser = view.removePrefix("chat:")
@@ -1166,8 +1208,10 @@ fun ReflexGameScreen(
 }
 
 // ----------------- Profile Screen -----------------
+// ----------------- Profile Screen -----------------
+// ----------------- Legacy Profile Screen Adapter -----------------
 @Composable
-fun ProfileScreen(
+fun LegacyProfileScreenAdapter(
     username: String,
     name: String,
     bio: String,
@@ -1182,104 +1226,31 @@ fun ProfileScreen(
     onOpenConnections: () -> Unit,
     onPostClick: (Long) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-    ) {
-        // Banner
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(Pink)
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.TopEnd)) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_settings),
-                    contentDescription = "Settings",
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        }
-
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(3.dp, Pink, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PixelArtView(
-                        pixelArt = generateSprite(avatarSeed, 8),
-                        modifier = Modifier.size(54.dp)
-                    )
-                }
-                Spacer(Modifier.width(16.dp))
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
-                        T(text = "$followers", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        T(text = "Followers", fontSize = 11, color = Color.Gray)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
-                        T(text = "$following", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        T(text = "Following", fontSize = 11, color = Color.Gray)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenConnections() }) {
-                        T(text = "$friends", fontSize = 14, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        T(text = "Friends", fontSize = 11, color = Color.Gray)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            T(text = name, fontSize = 16, fontWeight = FontWeight.Bold)
-            T(text = "@$username", fontSize = 12, fontWeight = FontWeight.Bold, color = Pink)
-            if (bio.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                T(text = bio, fontSize = 12, color = Color.Gray)
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            PBtn(text = "EDIT PROFILE", modifier = Modifier.fillMaxWidth()) { onEditProfile() }
-
-            Spacer(Modifier.height(16.dp))
-
-            T(text = "My Creations", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
-            Spacer(Modifier.height(8.dp))
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.heightIn(max = 400.dp)
-            ) {
-                items(userPosts, key = { it.id }) { post ->
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF222222))
-                            .clickable { onPostClick(post.id) }
-                    ) {
-                        PixelArtView(pixelArt = post.pixelArt, modifier = Modifier.fillMaxSize())
-                    }
-                }
-            }
-        }
+    var state by remember(username, name, bio, followers, following, friends, userPosts) {
+        mutableStateOf(
+            ProfileUiState(
+                username = username,
+                name = name,
+                handle = "@$username",
+                bio = bio,
+                followersCount = followers,
+                followingCount = following,
+                postsCount = userPosts.size,
+                userPosts = userPosts
+            )
+        )
     }
+
+    ProfileScreen(
+        state = state,
+        onStateChange = { newState ->
+            state = newState
+            if (newState.isEditSheetOpen) onEditProfile()
+            if (newState.isSettingsSheetOpen) onOpenSettings()
+        },
+        onBack = onBack,
+        onPostClick = { post -> onPostClick(post.id) }
+    )
 }
 
 // ----------------- User Profile Screen -----------------
@@ -1545,43 +1516,227 @@ fun SettingsScreen(
     onOpenSubpage: (String) -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            T(text = "Settings", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
-        }
+    var bellAnimation by remember { mutableStateOf(true) }
+    var hideFriendsList by remember { mutableStateOf(false) }
 
-        Spacer(Modifier.height(24.dp))
+    val bg = if (isDarkMode) Color.Black else Color.White
+    val fg = if (isDarkMode) Color.White else Color.Black
+    val lineColor = if (isDarkMode) Color(0xFF1A1A1A) else Color(0xFFECECEC)
+    val cardBorder = Color.Gray.copy(alpha = 0.45f)
+    val rowDivider = Color.Gray.copy(alpha = 0.2f)
 
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            T(text = "Dark Mode", fontSize = 14, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Switch(
-                checked = isDarkMode,
-                onCheckedChange = onToggleDarkMode,
-                colors = SwitchDefaults.colors(checkedThumbColor = Pink)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+    ) {
+        // Top Header: back chevron on left, centered Settings title
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Back",
+                    tint = fg,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = "Settings",
+                color = fg,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
             )
         }
+        HorizontalDivider(thickness = 1.dp, color = lineColor)
 
-        Spacer(Modifier.height(16.dp))
-
-        listOf("Saved Posts", "Liked Posts", "Drafts", "Analytics").forEach { title ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenSubpage(title) }
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                T(text = title, fontSize = 14, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.Gray)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp)
+        ) {
+            SettingsSectionHeader("APPEARANCE", fg)
+            SettingsGroupCard(borderColor = cardBorder) {
+                SettingsToggleRow(
+                    label = "Dark mode",
+                    checked = isDarkMode,
+                    textColor = fg,
+                    onCheckedChange = onToggleDarkMode
+                )
             }
+
+            SettingsSectionHeader("NOTIFICATIONS", fg)
+            SettingsGroupCard(borderColor = cardBorder) {
+                SettingsToggleRow(
+                    label = "Bell animation",
+                    checked = bellAnimation,
+                    textColor = fg,
+                    onCheckedChange = { bellAnimation = it }
+                )
+            }
+
+            SettingsSectionHeader("PRIVACY", fg)
+            SettingsGroupCard(borderColor = cardBorder) {
+                SettingsToggleRow(
+                    label = "Hide my friends list",
+                    checked = hideFriendsList,
+                    textColor = fg,
+                    onCheckedChange = { hideFriendsList = it }
+                )
+            }
+
+            SettingsSectionHeader("YOUR ACTIVITY", fg)
+            SettingsGroupCard(borderColor = cardBorder) {
+                val activityItems = listOf(
+                    "Saved posts" to "Saved Posts",
+                    "Liked posts" to "Liked Posts",
+                    "Archive" to "Archive",
+                    "Drafts" to "Drafts"
+                )
+                activityItems.forEachIndexed { index, [label, route] ->
+                    if (index > 0) {
+                        HorizontalDivider(thickness = 1.dp, color = rowDivider)
+                    }
+                    SettingsNavRow(
+                        label = label,
+                        textColor = fg,
+                        onClick = { onOpenSubpage(route) }
+                    )
+                }
+            }
+
+            SettingsSectionHeader("ACCOUNT", fg)
+            SettingsGroupCard(borderColor = cardBorder) {
+                SettingsNavRow(
+                    label = "Analytics",
+                    textColor = fg,
+                    onClick = { onOpenSubpage("Analytics") }
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            PBtn(text = "LOGOUT", modifier = Modifier.fillMaxWidth()) { onLogout() }
         }
+    }
+}
 
-        Spacer(Modifier.weight(1f))
+@Composable
+private fun SettingsSectionHeader(title: String, textColor: Color) {
+    Text(
+        text = title,
+        color = textColor.copy(alpha = 0.55f),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.72.sp,
+        modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
+    )
+}
 
-        PBtn(text = "LOGOUT", modifier = Modifier.fillMaxWidth()) { onLogout() }
+@Composable
+private fun SettingsGroupCard(
+    borderColor: Color,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, RoundedCornerShape(15.dp))
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun SettingsToggleRow(
+    label: String,
+    checked: Boolean,
+    textColor: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        PixitPillSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    label: String,
+    textColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = textColor.copy(alpha = 0.55f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun PixitPillSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val trackColor = if (checked) Pink else Color.Gray.copy(alpha = 0.4f)
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 18.dp else 0.dp,
+        label = "switchThumb"
+    )
+    Box(
+        modifier = Modifier
+            .size(width = 46.dp, height = 28.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .clickable { onCheckedChange(!checked) }
+            .padding(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
     }
 }
 
