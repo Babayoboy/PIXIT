@@ -15,6 +15,7 @@ captures/
 
 # Local configuration
 local.properties
+app/google-services.json
 
 # Keystores & signing
 *.jks
