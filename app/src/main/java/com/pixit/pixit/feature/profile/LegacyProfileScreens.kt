@@ -1,0 +1,340 @@
+package com.pixit.pixit
+
+import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlin.random.Random
+
+// ----------------- Profile Screen -----------------
+// ----------------- Profile Screen -----------------
+// ----------------- Legacy Profile Screen Adapter -----------------
+@Composable
+fun LegacyProfileScreenAdapter(
+    username: String,
+    name: String,
+    bio: String,
+    avatarSeed: Int,
+    followers: Int,
+    following: Int,
+    friends: Int,
+    userPosts: List<Post>,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onEditProfile: () -> Unit,
+    onOpenConnections: () -> Unit,
+    onPostClick: (Long) -> Unit
+) {
+    var state by remember(username, name, bio, followers, following, friends, userPosts) {
+        mutableStateOf(
+            ProfileUiState(
+                username = username,
+                name = name,
+                handle = "@$username",
+                bio = bio,
+                followersCount = followers,
+                followingCount = following,
+                postsCount = userPosts.size,
+                userPosts = userPosts
+            )
+        )
+    }
+
+    ProfileScreen(
+        state = state,
+        onStateChange = { newState ->
+            state = newState
+            if (newState.isEditSheetOpen) onEditProfile()
+            if (newState.isSettingsSheetOpen) onOpenSettings()
+        },
+        onBack = onBack,
+        onPostClick = { post -> onPostClick(post.id) }
+    )
+}
+
+// ----------------- User Profile Screen -----------------
+@Composable
+fun UserProfileScreen(
+    username: String,
+    isFollowing: Boolean,
+    userPosts: List<Post>,
+    onBack: () -> Unit,
+    onToggleFollow: () -> Unit,
+    onMessageClick: () -> Unit,
+    onPostClick: (Long) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Pink)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+        }
+
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelArtView(
+                        pixelArt = generateSprite(username.hashCode(), 8),
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                T(text = "@$username", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onToggleFollow,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isFollowing) Color.DarkGray else Pink),
+                    modifier = Modifier.weight(1f),
+                    shape = RectangleShape
+                ) {
+                    T(text = if (isFollowing) "FOLLOWING" else "FOLLOW", fontSize = 12, color = Color.White)
+                }
+
+                Button(
+                    onClick = onMessageClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                    modifier = Modifier.weight(1f),
+                    shape = RectangleShape
+                ) {
+                    T(text = "MESSAGE", fontSize = 12, color = Color.White)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            T(text = "Posts", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(8.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.heightIn(max = 400.dp)
+            ) {
+                items(userPosts, key = { it.id }) { post ->
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF222222))
+                            .clickable { onPostClick(post.id) }
+                    ) {
+                        PixelArtView(pixelArt = post.pixelArt, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Edit Profile Screen -----------------
+@Composable
+fun EditProfileScreen(
+    name: String,
+    bio: String,
+    onSave: (String, String) -> Unit,
+    onBack: () -> Unit
+) {
+    var nameState by remember { mutableStateOf(name) }
+    var bioState by remember { mutableStateOf(bio) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Edit Profile", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.weight(1f))
+            PBtn(text = "SAVE") { onSave(nameState, bioState) }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        T(text = "Display Name", fontSize = 12)
+        OutlinedTextField(
+            value = nameState,
+            onValueChange = { nameState = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        T(text = "Bio", fontSize = 12)
+        OutlinedTextField(
+            value = bioState,
+            onValueChange = { bioState = it },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 3
+        )
+    }
+}
+
+// ----------------- Connections Screen -----------------
+@Composable
+fun ConnectionsScreen(
+    friends: List<String>,
+    followers: List<String>,
+    following: List<String>,
+    onBack: () -> Unit,
+    onUserClick: (String) -> Unit,
+    onRemoveFriend: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Followers, 1: Following, 2: Friends
+    val list = when (selectedTab) {
+        0 -> followers
+        1 -> following
+        else -> friends
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Connections", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf("Followers", "Following", "Friends").forEachIndexed { i, label ->
+                TextButton(onClick = { selectedTab = i }) {
+                    T(text = label, fontSize = 14, color = if (selectedTab == i) Pink else Color.Gray)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list, key = { it }) { u ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUserClick(u) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Pink),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelArtView(pixelArt = generateSprite(u.hashCode(), 8), modifier = Modifier.size(28.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    T(text = "@$u", fontSize = 14, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    if (selectedTab == 2) {
+                        OutlinedButton(onClick = { onRemoveFriend(u) }) { T(text = "REMOVE", fontSize = 10) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------- Notifications Screen -----------------
+@Composable
+fun NotificationsScreen(
+    requests: List<String> = emptyList(),
+    onBack: () -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            T(text = "Notifications", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (requests.isNotEmpty()) {
+            T(text = "Friend Requests", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+            Spacer(Modifier.height(8.dp))
+            requests.forEach { req ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUserClick(req) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    T(text = "@$req wants to connect", fontSize = 12)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        T(text = "Activity", fontSize = 14, fontWeight = FontWeight.Bold, color = Pink)
+
+        Spacer(Modifier.height(8.dp))
+
+        SampleUsers.take(5).forEach { u ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onUserClick(u) }
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Favorite, contentDescription = "Like", tint = Pink, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                T(text = "@$u liked your pixel art", fontSize = 12)
+            }
+        }
+    }
+}
