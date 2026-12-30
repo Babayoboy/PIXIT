@@ -1501,10 +1501,12 @@ fun ProfileScreen(
                 ProfileEditPage(
                     state = state,
                     onBack = { onStateChange(state.copy(isEditSheetOpen = false)) },
-                    onSave = { newName, newBio ->
+                    onSave = { newName, newUsername, newBio ->
                         onStateChange(
                             state.copy(
                                 name = newName,
+                                username = newUsername,
+                                handle = "@$newUsername",
                                 bio = newBio,
                                 isEditSheetOpen = false,
                                 toastMessage = "Profile saved successfully!"
@@ -1607,7 +1609,7 @@ fun ProfileScreenLightPreview() {
 fun ProfileEditPage(
     state: ProfileUiState,
     onBack: () -> Unit,
-    onSave: (name: String, bio: String) -> Unit,
+    onSave: (name: String, username: String, bio: String) -> Unit,
     onActionToast: (String) -> Unit = {},
     onSelectPfp: (PixelArt) -> Unit = {},
     onSelectBanner: (PixelArt?) -> Unit = {},
@@ -1615,6 +1617,7 @@ fun ProfileEditPage(
     onCreateBanner: () -> Unit = {}
 ) {
     var name by remember(state.name) { mutableStateOf(state.name) }
+    var username by remember(state.username) { mutableStateOf(state.username) }
     var bio by remember(state.bio) { mutableStateOf(state.bio) }
     var showPickerSheet by remember { mutableStateOf(false) }
     var showPfpPicker by remember { mutableStateOf(false) }
@@ -1693,7 +1696,11 @@ fun ProfileEditPage(
                         .padding(end = 14.dp, top = 10.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.35f))
-                        .clickable { onSave(name.trim().ifEmpty { state.name }, bio) }
+                        .clickable {
+                            val cleanName = name.trim().ifEmpty { state.name }
+                            val cleanUsername = username.trim().lowercase().replace(" ", "").ifEmpty { state.username }
+                            onSave(cleanName, cleanUsername, bio)
+                        }
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1765,6 +1772,42 @@ fun ProfileEditPage(
             OutlinedTextField(
                 value = name,
                 onValueChange = { if (it.length <= 24) name = it },
+                singleLine = true,
+                shape = RoundedCornerShape(15.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = fg,
+                    unfocusedTextColor = fg,
+                    focusedBorderColor = outlineColor,
+                    unfocusedBorderColor = outlineColor,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    cursorColor = fg
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                text = "USERNAME",
+                color = fg.copy(alpha = 0.55f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.72.sp,
+                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
+            )
+            OutlinedTextField(
+                value = username,
+                onValueChange = { input ->
+                    val filtered = input.lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '.' }
+                    if (filtered.length <= 20) username = filtered
+                },
+                prefix = {
+                    Text(
+                        text = "@",
+                        color = fg.copy(alpha = 0.55f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(15.dp),
                 colors = OutlinedTextFieldDefaults.colors(

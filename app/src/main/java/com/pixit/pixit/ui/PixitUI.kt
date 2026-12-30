@@ -90,7 +90,7 @@ fun PixitApp(onLogout: () -> Unit) {
     // User profile state
     var myName by remember { mutableStateOf("Pixel Artist") }
     var myBio by remember { mutableStateOf("pixels & coffee ☕ | 8-bit lover") }
-    val myUsername = "me"
+    var myUsername by remember { mutableStateOf("me") }
     var showCreateMenu by remember { mutableStateOf(false) }
     var showMessagesMenu by remember { mutableStateOf(false) }
     var showCreateEditor by remember { mutableStateOf(false) }
@@ -339,7 +339,7 @@ fun PixitApp(onLogout: () -> Unit) {
                 ) {
                     when (val view = currentView) {
                         "profile" -> {
-                            var profileState by remember(myName, myBio, isDarkMode, selectedPfp, selectedBanner, savedPfps.size, savedBanners.size) {
+                            var profileState by remember(myName, myUsername, myBio, isDarkMode, selectedPfp, selectedBanner, savedPfps.size, savedBanners.size) {
                                 mutableStateOf(
                                     ProfileUiState(
                                         username = myUsername,
@@ -365,6 +365,7 @@ fun PixitApp(onLogout: () -> Unit) {
                                 onStateChange = { newState ->
                                     profileState = newState
                                     if (newState.name != myName) myName = newState.name
+                                    if (newState.username != myUsername) myUsername = newState.username
                                     if (newState.bio != myBio) myBio = newState.bio
                                     if (newState.isDarkMode != isDarkMode) isDarkMode = newState.isDarkMode
                                     if (newState.avatarPixelArt != selectedPfp) selectedPfp = newState.avatarPixelArt
