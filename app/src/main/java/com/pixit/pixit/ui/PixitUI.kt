@@ -36,12 +36,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 // Main App Composable
 @Composable
 fun PixitApp(onLogout: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // Global State
     var isDarkMode by remember { mutableStateOf(true) }
@@ -65,32 +67,25 @@ fun PixitApp(onLogout: () -> Unit) {
     }
 
     // Data lists
-    var posts by remember { mutableStateOf(getSamplePosts()) }
-    var myPosts by remember { mutableStateOf(listOf<Post>()) }
-    val friends = remember { mutableStateListOf("mochi", "byte", "glitch") }
-    val following = remember { mutableStateListOf("mochi", "byte", "nova") }
-    val followers = remember { mutableStateListOf("zap", "sprout", "kirby8") }
+    var posts by remember { mutableStateOf(emptyList<Post>()) }
+    var myPosts by remember { mutableStateOf(emptyList<Post>()) }
+    val friends = remember { mutableStateListOf<String>() }
+    val following = remember { mutableStateListOf<String>() }
+    val followers = remember { mutableStateListOf<String>() }
     val sentRequests = remember { mutableStateListOf<String>() }
     val drafts = remember { mutableStateListOf<PixelDraft>() }
-    val chats = remember {
-        mutableStateMapOf(
-            "mochi" to mutableStateListOf(
-                ChatMessage(sender = "mochi", text = "hey! draw with me? 👾", timestamp = System.currentTimeMillis() - 120000)
-            ),
-            "byte" to mutableStateListOf(
-                ChatMessage(sender = "byte", text = "loved your last pixel art! 🎨", timestamp = System.currentTimeMillis() - 360000)
-            )
-        )
-    }
+    val chats = remember { mutableStateMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<ChatMessage>>() }
 
-    var unreadCount by remember { mutableIntStateOf(2) }
-    var snakeBest by remember { mutableIntStateOf(5) }
-    var reflexBest by remember { mutableIntStateOf(680) }
+    var unreadCount by remember { mutableIntStateOf(0) }
+    var snakeBest by remember { mutableIntStateOf(0) }
+    var reflexBest by remember { mutableIntStateOf(0) }
 
     // User profile state
-    var myName by remember { mutableStateOf("Pixel Artist") }
-    var myBio by remember { mutableStateOf("pixels & coffee ☕ | 8-bit lover") }
-    var myUsername by remember { mutableStateOf("me") }
+    var myName by remember { mutableStateOf("") }
+    var myBio by remember { mutableStateOf("") }
+    var myUsername by remember { mutableStateOf("") }
+    var connectionsTab by remember { mutableIntStateOf(0) }
+    var connectionsUser by remember { mutableStateOf<String?>(null) }
     var showCreateMenu by remember { mutableStateOf(false) }
     var showMessagesMenu by remember { mutableStateOf(false) }
     var showCreateEditor by remember { mutableStateOf(false) }
@@ -102,7 +97,22 @@ fun PixitApp(onLogout: () -> Unit) {
     var selectedBanner by remember { mutableStateOf<PixelArt?>(null) }
 
     val allPosts = remember(myPosts, posts) {
-        (myPosts + posts).sortedByDescending { it.timestamp }
+        (myPosts + posts).shuffled()
+    }
+
+    LaunchedEffect(Unit) {
+        ProfileRepository.fetchMyProfile()?.let { remote ->
+            if (remote.username.isNotBlank()) myUsername = remote.username
+            if (remote.name.isNotBlank()) myName = remote.name
+            myBio = remote.bio
+            remote.avatarArt?.let { selectedPfp = it }
+            remote.bannerArt?.let { selectedBanner = it }
+        }
+        posts = PostRepository.fetchFeed()
+        val conns = SocialRepository.fetchMyConnections()
+        followers.clear(); followers.addAll(conns.followers)
+        following.clear(); following.addAll(conns.following)
+        friends.clear(); friends.addAll(conns.friends)
     }
 
     PixitTheme(darkTheme = isDarkMode) {
@@ -348,6 +358,7 @@ fun PixitApp(onLogout: () -> Unit) {
                                         bio = myBio,
                                         followersCount = followers.size,
                                         followingCount = following.size,
+                                        friendsCount = friends.size,
                                         postsCount = allPosts.count { it.author == "me" },
                                         userPosts = allPosts.filter { it.author == "me" },
                                         avatarPixelArt = selectedPfp,
@@ -364,16 +375,39 @@ fun PixitApp(onLogout: () -> Unit) {
                                 state = profileState,
                                 onStateChange = { newState ->
                                     profileState = newState
+                                    val changed = newState.name != myName ||
+                                        newState.username != myUsername ||
+                                        newState.bio != myBio ||
+                                        newState.avatarPixelArt != selectedPfp ||
+                                        newState.bannerPixelArt != selectedBanner
                                     if (newState.name != myName) myName = newState.name
                                     if (newState.username != myUsername) myUsername = newState.username
                                     if (newState.bio != myBio) myBio = newState.bio
                                     if (newState.isDarkMode != isDarkMode) isDarkMode = newState.isDarkMode
                                     if (newState.avatarPixelArt != selectedPfp) selectedPfp = newState.avatarPixelArt
                                     if (newState.bannerPixelArt != selectedBanner) selectedBanner = newState.bannerPixelArt
+                                    if (changed) {
+                                        scope.launch {
+                                            ProfileRepository.updateMyProfile(
+                                                username = myUsername,
+                                                name = myName,
+                                                bio = myBio,
+                                                avatarArt = selectedPfp,
+                                                bannerArt = selectedBanner
+                                            ).onFailure { err ->
+                                                Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
                                 },
                                 onBack = { currentView = null },
                                 onPostClick = { post -> currentView = "feed:${post.id}" },
                                 onOpenSettings = { currentView = "settings" },
+                                onOpenConnections = { tab ->
+                                    connectionsUser = null
+                                    connectionsTab = tab
+                                    currentView = "connections"
+                                },
                                 onCreatePfp = {
                                     createEditorKind = "Pfp"
                                     showCreateEditor = true
@@ -403,14 +437,30 @@ fun PixitApp(onLogout: () -> Unit) {
                             },
                             onBack = { currentView = "profile" }
                         )
-                        "connections" -> ConnectionsScreen(
-                            friends = friends,
-                            followers = followers,
-                            following = following,
-                            onBack = { currentView = "profile" },
-                            onUserClick = { u -> currentView = "user:$u" },
-                            onRemoveFriend = { u -> friends.remove(u) }
-                        )
+                        "connections" -> {
+                            val viewingOther = connectionsUser != null && connectionsUser != myUsername
+                            var otherConns by remember(connectionsUser) { mutableStateOf(UserConnections()) }
+                            if (viewingOther) {
+                                LaunchedEffect(connectionsUser) {
+                                    otherConns = SocialRepository.fetchConnectionsForUsername(connectionsUser!!)
+                                }
+                            }
+                            ConnectionsScreen(
+                                friends = if (viewingOther) otherConns.friends else friends,
+                                followers = if (viewingOther) otherConns.followers else followers,
+                                following = if (viewingOther) otherConns.following else following,
+                                onBack = { currentView = if (viewingOther) "user:${connectionsUser}" else "profile" },
+                                onUserClick = { u -> currentView = if (u == myUsername) "profile" else "user:$u" },
+                                onRemoveFriend = { u ->
+                                    if (!viewingOther) {
+                                        friends.remove(u)
+                                        scope.launch { SocialRepository.removeFriend(u) }
+                                    }
+                                },
+                                username = connectionsUser ?: myUsername,
+                                initialTab = connectionsTab
+                            )
+                        }
                         "notifications" -> NotificationsScreen(
                             requests = sentRequests,
                             onBack = { currentView = null },
@@ -420,19 +470,26 @@ fun PixitApp(onLogout: () -> Unit) {
                             if (view != null && view.startsWith("user:")) {
                                 val targetUser = view.removePrefix("user:")
                                 val targetPosts = allPosts.filter { it.author == targetUser }
-                                var otherProfileState by remember(targetUser, isDarkMode, following.contains(targetUser)) {
+                                var targetConns by remember(targetUser) { mutableStateOf(UserConnections()) }
+                                LaunchedEffect(targetUser) {
+                                    targetConns = SocialRepository.fetchConnectionsForUsername(targetUser)
+                                }
+                                var otherProfileState by remember(targetUser, isDarkMode, following.contains(targetUser), targetConns) {
                                     mutableStateOf(
                                         ProfileUiState(
                                             isOwnProfile = false,
+                                            username = targetUser,
                                             name = targetUser,
                                             handle = "@${targetUser.lowercase().replace(" ", "")}",
-                                            bio = "Pixel artist on Pixit ✨",
+                                            bio = "",
                                             postsCount = targetPosts.size,
-                                            followersCount = 128 + targetPosts.size * 7,
-                                            followingCount = 64,
-                                            friendsCount = 12,
+                                            followersCount = targetConns.followers.size,
+                                            followingCount = targetConns.following.size,
+                                            friendsCount = targetConns.friends.size,
                                             isDarkMode = isDarkMode,
                                             isFollowing = following.contains(targetUser),
+                                            isFriend = friends.contains(targetUser),
+                                            isFriendRequested = sentRequests.contains(targetUser),
                                             userPosts = targetPosts
                                         )
                                     )
@@ -441,17 +498,37 @@ fun PixitApp(onLogout: () -> Unit) {
                                     state = otherProfileState,
                                     onStateChange = { newState ->
                                         if (newState.isFollowing != otherProfileState.isFollowing) {
-                                            if (newState.isFollowing) following.add(targetUser)
+                                            val nowFollowing = newState.isFollowing
+                                            if (nowFollowing) following.add(targetUser)
                                             else following.remove(targetUser)
+                                            scope.launch {
+                                                SocialRepository.setFollowing(targetUser, nowFollowing)
+                                                targetConns = SocialRepository.fetchConnectionsForUsername(targetUser)
+                                            }
                                         }
-                                        if (newState.toastMessage == "Opening chat...") {
-                                            currentView = "chat:$targetUser"
-                                        } else {
-                                            otherProfileState = newState
+                                        when (newState.toastMessage) {
+                                            "Opening chat..." -> currentView = "chat:$targetUser"
+                                            "SEND_FRIEND_REQUEST" -> {
+                                                if (!sentRequests.contains(targetUser)) sentRequests.add(targetUser)
+                                                otherProfileState = newState.copy(isFriendRequested = true, toastMessage = "Friend request sent!")
+                                                scope.launch {
+                                                    SocialRepository.sendFriendRequest(targetUser)
+                                                        .onFailure { err ->
+                                                            sentRequests.remove(targetUser)
+                                                            Toast.makeText(context, "Request failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                }
+                                            }
+                                            else -> otherProfileState = newState
                                         }
                                     },
                                     onBack = { currentView = null },
-                                    onPostClick = { post -> currentView = "feed:${post.id}" }
+                                    onPostClick = { post -> currentView = "feed:${post.id}" },
+                                    onOpenConnections = { tab ->
+                                        connectionsUser = targetUser
+                                        connectionsTab = tab
+                                        currentView = "connections"
+                                    }
                                 )
                             } else if (view != null && view.startsWith("chat:")) {
                                 val targetUser = view.removePrefix("chat:")
@@ -506,27 +583,45 @@ fun PixitApp(onLogout: () -> Unit) {
                                 // Default tab screens
                                 when (currentTab) {
                                     0 -> HomeFeedScreen(
-                                        posts = allPosts,
-                                        onUserClick = { u -> currentView = if (u == "me") "profile" else "user:$u" },
+                                        posts = allPosts.filter { post ->
+                                            post.author == myUsername ||
+                                                post.author == "me" ||
+                                                following.contains(post.author) ||
+                                                friends.contains(post.author)
+                                        },
+                                        onUserClick = { u -> currentView = if (u == "me" || u == myUsername) "profile" else "user:$u" },
                                         onToggleLike = { post ->
-                                            post.isLiked = !post.isLiked
-                                            post.likes += if (post.isLiked) 1 else -1
+                                            val active = !post.isLiked
+                                            post.isLiked = active
+                                            post.likes += if (active) 1 else -1
                                             posts = posts.toList()
+                                            scope.launch {
+                                                PostRepository.setReaction(post.id, "like", active)
+                                            }
                                         },
                                         onToggleRepost = { post ->
-                                            post.isReposted = !post.isReposted
-                                            post.reposts += if (post.isReposted) 1 else -1
+                                            val active = !post.isReposted
+                                            post.isReposted = active
+                                            post.reposts += if (active) 1 else -1
                                             posts = posts.toList()
+                                            scope.launch {
+                                                PostRepository.setReaction(post.id, "repost", active)
+                                            }
                                         },
                                         onToggleSave = { post ->
-                                            post.isSaved = !post.isSaved
-                                            post.saves += if (post.isSaved) 1 else -1
+                                            val active = !post.isSaved
+                                            post.isSaved = active
+                                            post.saves += if (active) 1 else -1
                                             posts = posts.toList()
+                                            scope.launch {
+                                                PostRepository.setReaction(post.id, "save", active)
+                                            }
                                         }
                                     )
                                     1 -> ExploreScreen(
                                         posts = allPosts,
-                                        onPostClick = { postId -> currentView = "feed:$postId" }
+                                        onPostClick = { postId -> currentView = "feed:$postId" },
+                                        onUserClick = { u -> currentView = if (u == myUsername) "profile" else "user:$u" }
                                     )
                                     3 -> ChatListScreen(
                                         friends = friends,
@@ -712,20 +807,22 @@ fun PixitApp(onLogout: () -> Unit) {
                                 Toast.makeText(context, "Banner saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
                             }
                             else -> {
-                            val newPost = Post(
-                                id = System.currentTimeMillis(),
-                                author = "me",
-                                pixelArt = art,
-                                caption = caption.ifBlank { "new pixel creation" },
-                                likes = 0,
-                                isEphemeral = isEph,
-                                category = category,
-                                timestamp = System.currentTimeMillis()
-                            )
-                            myPosts = listOf(newPost) + myPosts
-                            Toast.makeText(context, "Posted to Pixit!", Toast.LENGTH_SHORT).show()
-                            currentTab = 0
-                            currentView = null
+                                scope.launch {
+                                    PostRepository.createPost(
+                                        art = art,
+                                        caption = caption,
+                                        isEphemeral = isEph,
+                                        category = category
+                                    ).onSuccess { created ->
+                                        val withAuthor = created.copy(author = myUsername.ifBlank { "me" })
+                                        myPosts = listOf(withAuthor) + myPosts
+                                        Toast.makeText(context, "Posted to Pixit!", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, "Post failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    currentTab = 0
+                                    currentView = null
+                                }
                             }
                         }
                     }

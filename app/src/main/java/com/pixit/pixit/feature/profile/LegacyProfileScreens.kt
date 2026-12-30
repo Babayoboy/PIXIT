@@ -232,54 +232,150 @@ fun ConnectionsScreen(
     following: List<String>,
     onBack: () -> Unit,
     onUserClick: (String) -> Unit,
-    onRemoveFriend: (String) -> Unit
+    onRemoveFriend: (String) -> Unit,
+    username: String = "me",
+    initialTab: Int = 0
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Followers, 1: Following, 2: Friends
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0: Followers, 1: Following, 2: Friends
+    val tabs = listOf("Followers", "Following", "Friends")
     val list = when (selectedTab) {
         0 -> followers
         1 -> following
         else -> friends
     }
+    val emptyLabel = when (selectedTab) {
+        0 -> "No followers yet"
+        1 -> "No following yet"
+        else -> "No friends yet"
+    }
+    val bg = MaterialTheme.colorScheme.background
+    val fg = MaterialTheme.colorScheme.onBackground
+    val lineColor = if (bg == Color.Black) Color(0xFF1A1A1A) else Color(0xFFECECEC)
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            T(text = "Connections", fontSize = 16, fontWeight = FontWeight.Bold, color = Pink)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+            .statusBarsPadding()
+    ) {
+        // Header: back chevron + @username
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Back",
+                    tint = fg,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = "@${username.ifBlank { "me" }}",
+                color = fg,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Followers", "Following", "Friends").forEachIndexed { i, label ->
-                TextButton(onClick = { selectedTab = i }) {
-                    T(text = label, fontSize = 14, color = if (selectedTab == i) Pink else Color.Gray)
+        // 3-tab bar with underline indicator
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            tabs.forEachIndexed { i, label ->
+                val isSelected = selectedTab == i
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTab = i }
+                        .padding(top = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) fg else fg.copy(alpha = 0.55f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(2.dp)
+                            .background(if (isSelected) fg else Color.Transparent)
+                    )
                 }
             }
         }
+        HorizontalDivider(thickness = 1.dp, color = lineColor)
 
-        Spacer(Modifier.height(12.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list, key = { it }) { u ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onUserClick(u) }
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+        if (list.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_ghost),
+                    contentDescription = null,
+                    modifier = Modifier.size(96.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = emptyLabel,
+                    color = fg.copy(alpha = 0.4f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(list, key = { it }) { u ->
+                    Row(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Pink),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .clickable { onUserClick(u) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PixelArtView(pixelArt = generateSprite(u.hashCode(), 8), modifier = Modifier.size(28.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    T(text = "@$u", fontSize = 14, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    if (selectedTab == 2) {
-                        OutlinedButton(onClick = { onRemoveFriend(u) }) { T(text = "REMOVE", fontSize = 10) }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF262626)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PixelArtView(
+                                pixelArt = HappyPersonPixelArt,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "@$u",
+                            color = fg,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selectedTab == 2) {
+                            OutlinedButton(
+                                onClick = { onRemoveFriend(u) },
+                                shape = CircleShape
+                            ) {
+                                Text(text = "REMOVE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }

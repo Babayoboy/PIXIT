@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -230,7 +231,7 @@ data class ProfileUiState(
     val bio: String = "",
     val followersCount: Int = 0,
     val followingCount: Int = 0,
-    val friendsCount: Int = 3,
+    val friendsCount: Int = 0,
     val postsCount: Int = 0,
     val avatarPixelArt: PixelArt = HappyPersonPixelArt,
     val bannerPixelArt: PixelArt? = null,
@@ -240,9 +241,13 @@ data class ProfileUiState(
     val userPosts: List<Post> = emptyList(),
     val reposts: List<Post> = emptyList(),
     val stickers: List<Post> = emptyList(),
+    val selectedTrophies: List<Trophy> = emptyList(),
+    val selectedStickers: List<Sticker> = emptyList(),
     val selectedTab: Int = 0, // 0: Posts, 1: Reposts, 2: Stickers
     val isDarkMode: Boolean = true,
     val isFollowing: Boolean = false,
+    val isFriend: Boolean = false,
+    val isFriendRequested: Boolean = false,
     val isOwnProfile: Boolean = true,
     val isEditSheetOpen: Boolean = false,
     val isSettingsSheetOpen: Boolean = false,
@@ -578,19 +583,51 @@ fun ProfileHeaderSection(
                 letterSpacing = 1.2.sp,
                 color = colors.foreground.copy(alpha = 0.5f)
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Play games, post & add friends to earn trophies",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = PlusJakartaSans,
-                color = colors.foreground.copy(alpha = 0.7f)
-            )
+            Spacer(Modifier.height(6.dp))
+            if (state.selectedTrophies.isEmpty()) {
+                Text(
+                    text = "Play games, post & add friends to earn trophies",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = PlusJakartaSans,
+                    color = colors.foreground.copy(alpha = 0.7f)
+                )
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.selectedTrophies.forEach { trophy ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(trophy.iconRes),
+                                contentDescription = trophy.title,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = trophy.title,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.foreground
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
 
-        // --- COLLECTIBLES Section ---
+        // --- COLLECTIBLES (Stickers) Section ---
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "COLLECTIBLES",
@@ -601,21 +638,35 @@ fun ProfileHeaderSection(
                 color = colors.foreground.copy(alpha = 0.5f)
             )
             Spacer(Modifier.height(8.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.size(36.dp)) {
-                    PixelArtView(
-                        pixelArt = GreenCollectible1,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(modifier = Modifier.size(36.dp)) {
-                    PixelArtView(
-                        pixelArt = GreenCollectible2,
-                        modifier = Modifier.fillMaxSize()
-                    )
+            if (state.selectedStickers.isEmpty()) {
+                Text(
+                    text = "Select stickers in Edit Profile",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = PlusJakartaSans,
+                    color = colors.foreground.copy(alpha = 0.7f)
+                )
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.selectedStickers.forEach { sticker ->
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surface)
+                                .padding(4.dp)
+                        ) {
+                            PixelStickerArt(
+                                seed = kotlin.math.abs(sticker.id.hashCode()),
+                                isPixelArt = sticker.isPixelArt,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -648,7 +699,11 @@ fun ProfileHeaderSection(
                     style = if (state.isFollowing) ProfileActionButtonStyle.DEFAULT else ProfileActionButtonStyle.PRIMARY_WHITE
                 )
                 ProfileActionButton(
-                    text = "Message",
+                    text = when {
+                        state.isFriend -> "Message"
+                        state.isFriendRequested -> "Requested"
+                        else -> "Add Friend"
+                    },
                     onClick = onSecondaryButtonClick,
                     modifier = Modifier.weight(1f),
                     style = ProfileActionButtonStyle.DEFAULT
@@ -1400,6 +1455,7 @@ fun ProfileScreen(
     onBack: () -> Unit = {},
     onPostClick: (Post) -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
+    onOpenConnections: (Int) -> Unit = {},
     onCreatePfp: () -> Unit = {},
     onCreateBanner: () -> Unit = {},
     onLogout: () -> Unit = {}
@@ -1431,15 +1487,9 @@ fun ProfileScreen(
                         onStateChange(state.copy(toastMessage = "Banner editor opened"))
                     },
                     onAvatarClick = { },
-                    onFollowersClick = {
-                        onStateChange(state.copy(toastMessage = "Followers list"))
-                    },
-                    onFollowingClick = {
-                        onStateChange(state.copy(toastMessage = "Following list"))
-                    },
-                    onFriendsClick = {
-                        onStateChange(state.copy(toastMessage = "Friends list"))
-                    },
+                    onFollowersClick = { onOpenConnections(0) },
+                    onFollowingClick = { onOpenConnections(1) },
+                    onFriendsClick = { onOpenConnections(2) },
                     onPrimaryButtonClick = {
                         if (state.isOwnProfile) {
                             onStateChange(state.copy(isEditSheetOpen = true))
@@ -1448,10 +1498,11 @@ fun ProfileScreen(
                         }
                     },
                     onSecondaryButtonClick = {
-                        if (state.isOwnProfile) {
-                            onStateChange(state.copy(isActionSheetOpen = true))
-                        } else {
-                            onStateChange(state.copy(toastMessage = "Opening chat..."))
+                        when {
+                            state.isOwnProfile -> onStateChange(state.copy(isActionSheetOpen = true))
+                            state.isFriend -> onStateChange(state.copy(toastMessage = "Opening chat..."))
+                            state.isFriendRequested -> onStateChange(state.copy(toastMessage = "Friend request already sent"))
+                            else -> onStateChange(state.copy(isFriendRequested = true, toastMessage = "SEND_FRIEND_REQUEST"))
                         }
                     },
                     onSettingsClick = {
@@ -1523,7 +1574,16 @@ fun ProfileScreen(
                         onStateChange(state.copy(bannerPixelArt = art, toastMessage = "Banner updated!"))
                     },
                     onCreatePfp = onCreatePfp,
-                    onCreateBanner = onCreateBanner
+                    onCreateBanner = onCreateBanner,
+                    onCustomizationSaved = { trophies, stickers ->
+                        onStateChange(
+                            state.copy(
+                                selectedTrophies = trophies,
+                                selectedStickers = stickers,
+                                toastMessage = "Profile display saved!"
+                            )
+                        )
+                    }
                 )
             }
 
@@ -1614,7 +1674,8 @@ fun ProfileEditPage(
     onSelectPfp: (PixelArt) -> Unit = {},
     onSelectBanner: (PixelArt?) -> Unit = {},
     onCreatePfp: () -> Unit = {},
-    onCreateBanner: () -> Unit = {}
+    onCreateBanner: () -> Unit = {},
+    onCustomizationSaved: (List<Trophy>, List<Sticker>) -> Unit = { _, _ -> }
 ) {
     var name by remember(state.name) { mutableStateOf(state.name) }
     var username by remember(state.username) { mutableStateOf(state.username) }
@@ -1797,7 +1858,7 @@ fun ProfileEditPage(
             OutlinedTextField(
                 value = username,
                 onValueChange = { input ->
-                    val filtered = input.lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '.' }
+                    val filtered = input.lowercase().filter { it.isLetterOrDigit() || it == '_' }
                     if (filtered.length <= 20) username = filtered
                 },
                 prefix = {
@@ -1883,7 +1944,11 @@ fun ProfileEditPage(
             viewModel = pickerViewModel,
             isDarkMode = state.isDarkMode,
             onDismiss = { showPickerSheet = false },
-            onSaved = { onActionToast("Profile display saved!") }
+            onSaved = { pickerState ->
+                val trophies = pickerState.trophies.filter { it.id in pickerState.selectedTrophyIds }
+                val stickers = pickerState.stickers.filter { it.id in pickerState.selectedStickerIds }
+                onCustomizationSaved(trophies, stickers)
+            }
         )
     }
 

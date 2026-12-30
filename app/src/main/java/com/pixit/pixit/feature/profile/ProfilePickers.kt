@@ -153,23 +153,10 @@ class ProfilePickerViewModel(
 }
 
 fun defaultPickerUiState(): PickerUiState = PickerUiState(
-    trophies = listOf(
-        Trophy("first_pixel", "First Pixel", R.drawable.ic_post),
-        Trophy("social_butterfly", "Social Butterfly", R.drawable.ic_chat),
-        Trophy("snake_master", "Snake Master", R.drawable.ic_games),
-        Trophy("heart_collector", "Heart Collector", R.drawable.ic_like_active),
-        Trophy("ghost_hunter", "Ghost Hunter", R.drawable.ic_ghost),
-        Trophy("night_owl", "Night Owl", R.drawable.ic_bell_on)
-    ),
-    selectedTrophyIds = setOf("first_pixel", "social_butterfly"),
-    stickers = List(10) { idx ->
-        Sticker(
-            id = "s_${201 + idx}",
-            imageUrlOrRes = "pixel_${201 + idx}",
-            isPixelArt = true
-        )
-    },
-    selectedStickerIds = setOf("s_201", "s_202", "s_203"),
+    trophies = emptyList(),
+    selectedTrophyIds = emptySet(),
+    stickers = emptyList(),
+    selectedStickerIds = emptySet(),
     maxTrophies = 4,
     maxStickers = 8
 )
@@ -439,7 +426,7 @@ private fun StickerTile(
 }
 
 @Composable
-private fun PixelStickerArt(
+fun PixelStickerArt(
     seed: Int,
     isPixelArt: Boolean,
     modifier: Modifier = Modifier
