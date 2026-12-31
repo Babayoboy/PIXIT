@@ -243,6 +243,11 @@ data class ProfileUiState(
     val stickers: List<Post> = emptyList(),
     val selectedTrophies: List<Trophy> = emptyList(),
     val selectedStickers: List<Sticker> = emptyList(),
+    val shownStickers: List<StickerRecord> = emptyList(),
+    val savedStickerIds: Set<Long> = emptySet(),
+    val isStickersLoading: Boolean = false,
+    val trophyRecords: List<TrophyRecord> = emptyList(),
+    val isTrophiesLoading: Boolean = false,
     val selectedTab: Int = 0, // 0: Posts, 1: Reposts, 2: Stickers
     val isDarkMode: Boolean = true,
     val isFollowing: Boolean = false,
@@ -395,43 +400,50 @@ fun ProfileHeaderSection(
     onPrimaryButtonClick: () -> Unit,
     onSecondaryButtonClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onSettingsClick: (() -> Unit)? = null
+    onSettingsClick: (() -> Unit)? = null,
+    onSaveSticker: (Long) -> Unit = {},
+    onToggleTrophyShown: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val colors = LocalPixitColors.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         // --- 3. Banner & Floating Controls ---
+        val customBanner = state.bannerPixelArt ?: (state.bannerStyle as? ProfileBannerStyle.Image)?.pixelArt
         Box(
             modifier = Modifier
                 .fullBleed(24.dp)
                 .fillMaxWidth()
                 .height(96.dp)
                 .then(
-                    when (val b = state.bannerStyle) {
-                        is ProfileBannerStyle.Gradient -> {
-                            val brush = if (b.stops != null && b.stops.size == b.colors.size) {
-                                Brush.linearGradient(
-                                    colorStops = b.stops.zip(b.colors).toTypedArray(),
-                                    start = Offset(0f, 0f),
-                                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                                )
-                            } else {
-                                Brush.linearGradient(
-                                    colors = b.colors,
-                                    start = Offset(0f, 0f),
-                                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                                )
+                    if (customBanner != null) {
+                        Modifier.background(colors.surface)
+                    } else {
+                        when (val b = state.bannerStyle) {
+                            is ProfileBannerStyle.Gradient -> {
+                                val brush = if (b.stops != null && b.stops.size == b.colors.size) {
+                                    Brush.linearGradient(
+                                        colorStops = b.stops.zip(b.colors).toTypedArray(),
+                                        start = Offset(0f, 0f),
+                                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        colors = b.colors,
+                                        start = Offset(0f, 0f),
+                                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                                    )
+                                }
+                                Modifier.background(brush)
                             }
-                            Modifier.background(brush)
+                            is ProfileBannerStyle.Solid -> Modifier.background(b.color)
+                            is ProfileBannerStyle.Image -> Modifier.background(colors.surface)
                         }
-                        is ProfileBannerStyle.Solid -> Modifier.background(b.color)
-                        is ProfileBannerStyle.Image -> Modifier.background(colors.surface)
                     }
                 )
         ) {
-            if (state.bannerStyle is ProfileBannerStyle.Image) {
+            if (customBanner != null) {
                 PixelArtView(
-                    pixelArt = state.bannerStyle.pixelArt,
+                    pixelArt = customBanner,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -523,11 +535,13 @@ fun ProfileHeaderSection(
                         label = "Following",
                         onClick = onFollowingClick
                     )
-                    StatItem(
-                        count = state.friendsCount,
-                        label = "Friends",
-                        onClick = onFriendsClick
-                    )
+                    if (state.isOwnProfile) {
+                        StatItem(
+                            count = state.friendsCount,
+                            label = "Friends",
+                            onClick = onFriendsClick
+                        )
+                    }
                 }
             }
         }
@@ -584,41 +598,108 @@ fun ProfileHeaderSection(
                 color = colors.foreground.copy(alpha = 0.5f)
             )
             Spacer(Modifier.height(6.dp))
-            if (state.selectedTrophies.isEmpty()) {
-                Text(
-                    text = "Play games, post & add friends to earn trophies",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = PlusJakartaSans,
-                    color = colors.foreground.copy(alpha = 0.7f)
-                )
-            } else {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    state.selectedTrophies.forEach { trophy ->
+            when {
+                state.isTrophiesLoading -> {
+                    Text(
+                        text = "Loading trophies...",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = PlusJakartaSans,
+                        color = colors.foreground.copy(alpha = 0.55f)
+                    )
+                }
+                state.trophyRecords.isNotEmpty() -> {
+                    val displayed = state.trophyRecords.filter { it.isEarned && it.isShown }
+                    if (displayed.isEmpty()) {
+                        Text(
+                            text = if (state.isOwnProfile) "Play games, post & add friends to earn trophies" else "No trophies shown yet",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = PlusJakartaSans,
+                            color = colors.foreground.copy(alpha = 0.7f)
+                        )
+                    } else {
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surface)
-                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(trophy.iconRes),
-                                contentDescription = trophy.title,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = trophy.title,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.foreground
-                            )
+                            displayed.forEach { trophy ->
+                                val iconRes = when (trophy.id) {
+                                    "first_pixel" -> R.drawable.ic_post
+                                    "social_butterfly" -> R.drawable.ic_chat
+                                    "snake_charmer" -> R.drawable.ic_games
+                                    "quick_draw" -> R.drawable.ic_bell_on
+                                    "early_lads" -> R.drawable.ic_like_active
+                                    else -> R.drawable.ic_like_active
+                                }
+                                val pillAlpha = if (trophy.isEarned) 1f else 0.4f
+                                val borderColor = if (state.isOwnProfile && trophy.isShown) Pink else colors.border
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surface)
+                                        .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                                        .clickable(enabled = state.isOwnProfile && trophy.isEarned) {
+                                            onToggleTrophyShown(trophy.id, !trophy.isShown)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(iconRes),
+                                        contentDescription = trophy.name,
+                                        modifier = Modifier.size(16.dp).alpha(pillAlpha)
+                                    )
+                                    Text(
+                                        text = trophy.name,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.foreground.copy(alpha = pillAlpha)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                state.selectedTrophies.isEmpty() -> {
+                    Text(
+                        text = if (state.isOwnProfile) "Play games, post & add friends to earn trophies" else "No trophies shown yet",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = PlusJakartaSans,
+                        color = colors.foreground.copy(alpha = 0.7f)
+                    )
+                }
+                else -> {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.selectedTrophies.forEach { trophy ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surface)
+                                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(trophy.iconRes),
+                                    contentDescription = trophy.title,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = trophy.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.foreground
+                                )
+                            }
                         }
                     }
                 }
@@ -638,33 +719,95 @@ fun ProfileHeaderSection(
                 color = colors.foreground.copy(alpha = 0.5f)
             )
             Spacer(Modifier.height(8.dp))
-            if (state.selectedStickers.isEmpty()) {
-                Text(
-                    text = "Select stickers in Edit Profile",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = PlusJakartaSans,
-                    color = colors.foreground.copy(alpha = 0.7f)
-                )
-            } else {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    state.selectedStickers.forEach { sticker ->
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.surface)
-                                .padding(4.dp)
-                        ) {
-                            PixelStickerArt(
-                                seed = kotlin.math.abs(sticker.id.hashCode()),
-                                isPixelArt = sticker.isPixelArt,
-                                modifier = Modifier.fillMaxSize()
-                            )
+            when {
+                state.isStickersLoading -> {
+                    Text(
+                        text = "Loading stickers...",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = PlusJakartaSans,
+                        color = colors.foreground.copy(alpha = 0.55f)
+                    )
+                }
+                state.shownStickers.isNotEmpty() -> {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.shownStickers.forEach { sticker ->
+                            val isSaved = state.savedStickerIds.contains(sticker.id)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.surface)
+                                        .padding(4.dp)
+                                ) {
+                                    PixelArtView(
+                                        pixelArt = sticker.pixelArt,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (!state.isOwnProfile) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isSaved) colors.surface else Pink)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSaved) colors.border else Pink,
+                                                shape = CircleShape
+                                            )
+                                            .clickable(enabled = !isSaved) { onSaveSticker(sticker.id) }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (isSaved) "Saved" else "Save",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSaved) colors.foreground.copy(alpha = 0.7f) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                state.selectedStickers.isEmpty() -> {
+                    Text(
+                        text = if (state.isOwnProfile) "Select stickers in Edit Profile" else "No stickers shown yet",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = PlusJakartaSans,
+                        color = colors.foreground.copy(alpha = 0.7f)
+                    )
+                }
+                else -> {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.selectedStickers.forEach { sticker ->
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surface)
+                                    .padding(4.dp)
+                            ) {
+                                PixelStickerArt(
+                                    seed = kotlin.math.abs(sticker.id.hashCode()),
+                                    isPixelArt = sticker.isPixelArt,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
@@ -1458,6 +1601,8 @@ fun ProfileScreen(
     onOpenConnections: (Int) -> Unit = {},
     onCreatePfp: () -> Unit = {},
     onCreateBanner: () -> Unit = {},
+    onSaveSticker: (Long) -> Unit = {},
+    onToggleTrophyShown: (String, Boolean) -> Unit = { _, _ -> },
     onLogout: () -> Unit = {}
 ) {
     PixitProfileTheme(darkTheme = state.isDarkMode) {
@@ -1489,7 +1634,7 @@ fun ProfileScreen(
                     onAvatarClick = { },
                     onFollowersClick = { onOpenConnections(0) },
                     onFollowingClick = { onOpenConnections(1) },
-                    onFriendsClick = { onOpenConnections(2) },
+                    onFriendsClick = { if (state.isOwnProfile) onOpenConnections(2) },
                     onPrimaryButtonClick = {
                         if (state.isOwnProfile) {
                             onStateChange(state.copy(isEditSheetOpen = true))
@@ -1501,7 +1646,7 @@ fun ProfileScreen(
                         when {
                             state.isOwnProfile -> onStateChange(state.copy(isActionSheetOpen = true))
                             state.isFriend -> onStateChange(state.copy(toastMessage = "Opening chat..."))
-                            state.isFriendRequested -> onStateChange(state.copy(toastMessage = "Friend request already sent"))
+                            state.isFriendRequested -> onStateChange(state.copy(isFriendRequested = false, toastMessage = "CANCEL_FRIEND_REQUEST"))
                             else -> onStateChange(state.copy(isFriendRequested = true, toastMessage = "SEND_FRIEND_REQUEST"))
                         }
                     },
@@ -1511,7 +1656,9 @@ fun ProfileScreen(
                         } else {
                             onStateChange(state.copy(isSettingsSheetOpen = true))
                         }
-                    }
+                    },
+                    onSaveSticker = onSaveSticker,
+                    onToggleTrophyShown = onToggleTrophyShown
                 )
 
                 // Tabs & 3-Column Post Grid
@@ -1576,8 +1723,20 @@ fun ProfileScreen(
                     onCreatePfp = onCreatePfp,
                     onCreateBanner = onCreateBanner,
                     onCustomizationSaved = { trophies, stickers ->
+                        val selectedIds = trophies.map { it.id }.toSet()
+                        val updatedRecords = state.trophyRecords.map { record ->
+                            if (!record.isEarned) record
+                            else {
+                                val shouldShow = record.id in selectedIds
+                                if (shouldShow != record.isShown) {
+                                    onToggleTrophyShown(record.id, shouldShow)
+                                }
+                                record.copy(isShown = shouldShow)
+                            }
+                        }
                         onStateChange(
                             state.copy(
+                                trophyRecords = updatedRecords,
                                 selectedTrophies = trophies,
                                 selectedStickers = stickers,
                                 toastMessage = "Profile display saved!"
@@ -1683,7 +1842,33 @@ fun ProfileEditPage(
     var showPickerSheet by remember { mutableStateOf(false) }
     var showPfpPicker by remember { mutableStateOf(false) }
     var showBannerPicker by remember { mutableStateOf(false) }
-    val pickerViewModel = remember { ProfilePickerViewModel() }
+    val pickerViewModel = remember(state.trophyRecords, state.shownStickers) {
+        val earnedTrophies = state.trophyRecords.filter { it.isEarned }.map { tr ->
+            val iconRes = when (tr.id) {
+                "first_pixel" -> R.drawable.ic_post
+                "social_butterfly" -> R.drawable.ic_chat
+                "snake_charmer" -> R.drawable.ic_games
+                "quick_draw" -> R.drawable.ic_bell_on
+                else -> R.drawable.ic_like_active
+            }
+            Trophy(id = tr.id, title = tr.name, iconRes = iconRes, isUnlocked = true)
+        }
+        val selectedTrophyIds = state.trophyRecords.filter { it.isEarned && it.isShown }.map { it.id }.toSet()
+        val stickerItems = state.shownStickers.map { sr ->
+            Sticker(id = sr.id.toString(), imageUrlOrRes = sr.name, isPixelArt = true)
+        }
+        val selectedStickerIds = state.shownStickers.filter { it.isShown }.map { it.id.toString() }.toSet()
+        ProfilePickerViewModel(
+            initialState = PickerUiState(
+                trophies = earnedTrophies,
+                selectedTrophyIds = selectedTrophyIds,
+                stickers = stickerItems,
+                selectedStickerIds = selectedStickerIds,
+                maxTrophies = 4,
+                maxStickers = 8
+            )
+        )
+    }
 
     val bg = if (state.isDarkMode) Color.Black else Color.White
     val fg = if (state.isDarkMode) Color.White else Color.Black
@@ -1708,7 +1893,10 @@ fun ProfileEditPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(96.dp)
-                    .background(bannerBrush)
+                    .then(
+                        if (state.bannerPixelArt != null) Modifier.background(bg)
+                        else Modifier.background(bannerBrush)
+                    )
                     .clickable { showBannerPicker = true }
             ) {
                 state.bannerPixelArt?.let { bannerArt ->

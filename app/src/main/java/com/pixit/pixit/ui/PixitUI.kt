@@ -93,6 +93,11 @@ fun PixitApp(onLogout: () -> Unit) {
     var coDrawTargetUser by remember { mutableStateOf<String?>(null) }
     val savedPfps = remember { mutableStateListOf<PixelArt>() }
     val savedBanners = remember { mutableStateListOf<PixelArt>() }
+    val stickerRepo = remember { StickerRepository() }
+    val myStickers = remember { mutableStateListOf<StickerRecord>() }
+    val trophyRepo = remember { TrophyRepository() }
+    val myTrophies = remember { mutableStateListOf<TrophyRecord>() }
+    var isLoadingMyTrophies by remember { mutableStateOf(false) }
     var selectedPfp by remember { mutableStateOf(HappyPersonPixelArt) }
     var selectedBanner by remember { mutableStateOf<PixelArt?>(null) }
 
@@ -113,6 +118,20 @@ fun PixitApp(onLogout: () -> Unit) {
         followers.clear(); followers.addAll(conns.followers)
         following.clear(); following.addAll(conns.following)
         friends.clear(); friends.addAll(conns.friends)
+        val pending = SocialRepository.fetchSentRequests()
+        sentRequests.clear(); sentRequests.addAll(pending)
+        val remotePfps = SavedArtRepository.fetchSavedArt("pfp")
+        savedPfps.clear(); savedPfps.addAll(remotePfps)
+        val remoteBanners = SavedArtRepository.fetchSavedArt("banner")
+        savedBanners.clear(); savedBanners.addAll(remoteBanners)
+        stickerRepo.fetchMyCollection().onSuccess { list ->
+            myStickers.clear(); myStickers.addAll(list)
+        }
+        isLoadingMyTrophies = true
+        trophyRepo.fetchMyTrophies().onSuccess { list ->
+            myTrophies.clear(); myTrophies.addAll(list)
+        }
+        isLoadingMyTrophies = false
     }
 
     PixitTheme(darkTheme = isDarkMode) {
@@ -365,6 +384,10 @@ fun PixitApp(onLogout: () -> Unit) {
                                         bannerPixelArt = selectedBanner,
                                         savedPfps = savedPfps.toList(),
                                         savedBanners = savedBanners.toList(),
+                                        shownStickers = myStickers.filter { it.isShown },
+                                        savedStickerIds = myStickers.map { it.id }.toSet(),
+                                        trophyRecords = myTrophies.toList(),
+                                        isTrophiesLoading = isLoadingMyTrophies,
                                         isDarkMode = isDarkMode,
                                         isOwnProfile = true,
                                         floatingNavVisible = !isNavHiddenByScroll
@@ -416,6 +439,20 @@ fun PixitApp(onLogout: () -> Unit) {
                                     createEditorKind = "Banner"
                                     showCreateEditor = true
                                 },
+                                onToggleTrophyShown = { trophyId, shown ->
+                                    scope.launch {
+                                        trophyRepo.setShown(trophyId, shown)
+                                            .onSuccess {
+                                                val idx = myTrophies.indexOfFirst { it.id == trophyId }
+                                                if (idx >= 0) {
+                                                    myTrophies[idx] = myTrophies[idx].copy(isShown = shown)
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Could not update trophy", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
                                 onLogout = onLogout
                             )
                         }
@@ -446,7 +483,7 @@ fun PixitApp(onLogout: () -> Unit) {
                                 }
                             }
                             ConnectionsScreen(
-                                friends = if (viewingOther) otherConns.friends else friends,
+                                friends = if (viewingOther) emptyList() else friends,
                                 followers = if (viewingOther) otherConns.followers else followers,
                                 following = if (viewingOther) otherConns.following else following,
                                 onBack = { currentView = if (viewingOther) "user:${connectionsUser}" else "profile" },
@@ -458,7 +495,8 @@ fun PixitApp(onLogout: () -> Unit) {
                                     }
                                 },
                                 username = connectionsUser ?: myUsername,
-                                initialTab = connectionsTab
+                                initialTab = if (viewingOther && connectionsTab == 2) 0 else connectionsTab,
+                                showFriendsTab = !viewingOther
                             )
                         }
                         "notifications" -> NotificationsScreen(
@@ -470,26 +508,53 @@ fun PixitApp(onLogout: () -> Unit) {
                             if (view != null && view.startsWith("user:")) {
                                 val targetUser = view.removePrefix("user:")
                                 val targetPosts = allPosts.filter { it.author == targetUser }
+                                var targetProfile by remember(targetUser) { mutableStateOf<RemoteProfile?>(null) }
                                 var targetConns by remember(targetUser) { mutableStateOf(UserConnections()) }
+                                var otherStickers by remember(targetUser) { mutableStateOf(emptyList<StickerRecord>()) }
+                                var isLoadingOtherStickers by remember(targetUser) { mutableStateOf(true) }
+                                var otherTrophies by remember(targetUser) { mutableStateOf(emptyList<TrophyRecord>()) }
+                                var isLoadingOtherTrophies by remember(targetUser) { mutableStateOf(true) }
                                 LaunchedEffect(targetUser) {
+                                    targetProfile = ProfileRepository.fetchProfileByUsername(targetUser)
                                     targetConns = SocialRepository.fetchConnectionsForUsername(targetUser)
+                                    isLoadingOtherStickers = true
+                                    stickerRepo.fetchShownStickersForUsername(targetUser)
+                                        .onSuccess { otherStickers = it }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Stickers failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    isLoadingOtherStickers = false
+                                    isLoadingOtherTrophies = true
+                                    trophyRepo.fetchShownTrophiesForUsername(targetUser)
+                                        .onSuccess { otherTrophies = it }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Trophies failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    isLoadingOtherTrophies = false
                                 }
-                                var otherProfileState by remember(targetUser, isDarkMode, following.contains(targetUser), targetConns) {
+                                var otherProfileState by remember(targetUser, targetProfile, isDarkMode, following.contains(targetUser), targetConns, otherStickers, isLoadingOtherStickers, otherTrophies, isLoadingOtherTrophies, myStickers.size) {
                                     mutableStateOf(
                                         ProfileUiState(
                                             isOwnProfile = false,
                                             username = targetUser,
-                                            name = targetUser,
+                                            name = targetProfile?.name?.ifBlank { targetUser } ?: targetUser,
                                             handle = "@${targetUser.lowercase().replace(" ", "")}",
-                                            bio = "",
+                                            bio = targetProfile?.bio.orEmpty(),
+                                            avatarPixelArt = targetProfile?.avatarArt ?: HappyPersonPixelArt,
+                                            bannerPixelArt = targetProfile?.bannerArt,
                                             postsCount = targetPosts.size,
                                             followersCount = targetConns.followers.size,
                                             followingCount = targetConns.following.size,
-                                            friendsCount = targetConns.friends.size,
+                                            friendsCount = 0,
                                             isDarkMode = isDarkMode,
                                             isFollowing = following.contains(targetUser),
                                             isFriend = friends.contains(targetUser),
                                             isFriendRequested = sentRequests.contains(targetUser),
+                                            shownStickers = otherStickers,
+                                            savedStickerIds = myStickers.map { it.id }.toSet(),
+                                            isStickersLoading = isLoadingOtherStickers,
+                                            trophyRecords = otherTrophies,
+                                            isTrophiesLoading = isLoadingOtherTrophies,
                                             userPosts = targetPosts
                                         )
                                     )
@@ -499,11 +564,24 @@ fun PixitApp(onLogout: () -> Unit) {
                                     onStateChange = { newState ->
                                         if (newState.isFollowing != otherProfileState.isFollowing) {
                                             val nowFollowing = newState.isFollowing
-                                            if (nowFollowing) following.add(targetUser)
-                                            else following.remove(targetUser)
+                                            if (nowFollowing) {
+                                                if (!following.contains(targetUser)) following.add(targetUser)
+                                            } else {
+                                                following.remove(targetUser)
+                                            }
+                                            otherProfileState = newState
                                             scope.launch {
                                                 SocialRepository.setFollowing(targetUser, nowFollowing)
-                                                targetConns = SocialRepository.fetchConnectionsForUsername(targetUser)
+                                                    .onSuccess {
+                                                        targetConns = SocialRepository.fetchConnectionsForUsername(targetUser)
+                                                    }
+                                                    .onFailure { err ->
+                                                        // Roll back UI state so it matches the database
+                                                        if (nowFollowing) following.remove(targetUser)
+                                                        else if (!following.contains(targetUser)) following.add(targetUser)
+                                                        otherProfileState = otherProfileState.copy(isFollowing = !nowFollowing)
+                                                        Toast.makeText(context, "Follow failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    }
                                             }
                                         }
                                         when (newState.toastMessage) {
@@ -515,7 +593,20 @@ fun PixitApp(onLogout: () -> Unit) {
                                                     SocialRepository.sendFriendRequest(targetUser)
                                                         .onFailure { err ->
                                                             sentRequests.remove(targetUser)
+                                                            otherProfileState = otherProfileState.copy(isFriendRequested = false)
                                                             Toast.makeText(context, "Request failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                }
+                                            }
+                                            "CANCEL_FRIEND_REQUEST" -> {
+                                                sentRequests.remove(targetUser)
+                                                otherProfileState = newState.copy(isFriendRequested = false, toastMessage = "Friend request canceled")
+                                                scope.launch {
+                                                    SocialRepository.removeFriend(targetUser)
+                                                        .onFailure { err ->
+                                                            if (!sentRequests.contains(targetUser)) sentRequests.add(targetUser)
+                                                            otherProfileState = otherProfileState.copy(isFriendRequested = true)
+                                                            Toast.makeText(context, "Cancel failed: ${err.message}", Toast.LENGTH_SHORT).show()
                                                         }
                                                 }
                                             }
@@ -525,9 +616,26 @@ fun PixitApp(onLogout: () -> Unit) {
                                     onBack = { currentView = null },
                                     onPostClick = { post -> currentView = "feed:${post.id}" },
                                     onOpenConnections = { tab ->
-                                        connectionsUser = targetUser
-                                        connectionsTab = tab
-                                        currentView = "connections"
+                                        if (tab != 2) {
+                                            connectionsUser = targetUser
+                                            connectionsTab = tab
+                                            currentView = "connections"
+                                        }
+                                    },
+                                    onSaveSticker = { stickerId ->
+                                        scope.launch {
+                                            stickerRepo.saveStickerPointer(stickerId)
+                                                .onSuccess {
+                                                    val record = otherStickers.find { it.id == stickerId }
+                                                    if (record != null && myStickers.none { it.id == stickerId }) {
+                                                        myStickers.add(record.copy(isShown = false))
+                                                    }
+                                                    Toast.makeText(context, "Sticker saved!", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure { err ->
+                                                    Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
                                     }
                                 )
                             } else if (view != null && view.startsWith("chat:")) {
@@ -796,15 +904,40 @@ fun PixitApp(onLogout: () -> Unit) {
                                 Toast.makeText(context, "Co-draw sent!", Toast.LENGTH_SHORT).show()
                             }
                             createEditorKind == "Sticker" -> {
-                                Toast.makeText(context, "Sticker saved!", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    stickerRepo.createSticker(caption.ifBlank { "Sticker" }, art)
+                                        .onSuccess { created ->
+                                            myStickers.add(created)
+                                            Toast.makeText(context, "Sticker saved!", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
                             }
                             createEditorKind == "Pfp" -> {
                                 savedPfps.add(art)
-                                Toast.makeText(context, "PFP saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    SavedArtRepository.saveArt("pfp", art)
+                                        .onSuccess {
+                                            Toast.makeText(context, "PFP saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
                             }
                             createEditorKind == "Banner" -> {
                                 savedBanners.add(art)
-                                Toast.makeText(context, "Banner saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    SavedArtRepository.saveArt("banner", art)
+                                        .onSuccess {
+                                            Toast.makeText(context, "Banner saved! Pick it in Edit Profile.", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .onFailure { err ->
+                                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
                             }
                             else -> {
                                 scope.launch {

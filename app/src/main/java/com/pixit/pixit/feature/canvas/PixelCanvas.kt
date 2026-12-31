@@ -84,6 +84,36 @@ fun PixelArtView(
     }
 }
 
+private const val CHUNK_SIZE = 64
+
+private data class PixelChange(val x: Int, val y: Int, val oldColor: Int)
+
+private class PixelChunk(val chunkX: Int, val chunkY: Int) {
+    val colorIndices = IntArray(CHUNK_SIZE * CHUNK_SIZE) { -1 }
+    val bitmap: Bitmap = Bitmap.createBitmap(CHUNK_SIZE, CHUNK_SIZE, Bitmap.Config.ARGB_8888)
+    val imageBitmap = bitmap.asImageBitmap()
+    var nonEmptyCount: Int = 0
+
+    fun setPixel(localX: Int, localY: Int, colorIdx: Int): Int {
+        val idx = localY * CHUNK_SIZE + localX
+        val old = colorIndices[idx]
+        if (old == colorIdx) return old
+        colorIndices[idx] = colorIdx
+        val validNew = colorIdx in PixelPalette.indices
+        val validOld = old in PixelPalette.indices
+        if (!validOld && validNew) nonEmptyCount++
+        else if (validOld && !validNew) nonEmptyCount--
+        bitmap.setPixel(
+            localX,
+            localY,
+            if (validNew) PixelPalette[colorIdx].toArgb() else android.graphics.Color.TRANSPARENT
+        )
+        return old
+    }
+
+    fun getPixel(localX: Int, localY: Int): Int = colorIndices[localY * CHUNK_SIZE + localX]
+}
+
 @Composable
 fun PixelEditorDialog(
     kind: String = "Post", // "Post", "Sticker", "Pfp", "Co-draw"
@@ -91,18 +121,27 @@ fun PixelEditorDialog(
     onDismiss: () -> Unit,
     onComplete: (PixelArt, String, Boolean, String) -> Unit // art, caption, isEphemeral, category
 ) {
-    // Sparse infinite canvas map: (cellX, cellY) -> colorIdx in PixelPalette
-    var paintedCells by remember {
-        val map = mutableMapOf<Pair<Int, Int>, Int>()
-        val n = initialArt.size
-        for (y in 0 until n) {
-            for (x in 0 until n) {
-                val c = initialArt.pixels.getOrElse(y * n + x) { -1 }
-                if (c in PixelPalette.indices) map[x to y] = c
+    // 64x64 chunked bitmap storage for the infinite canvas (created lazily when painted)
+    val chunks = remember {
+        mutableMapOf<Long, PixelChunk>().also { map ->
+            val n = initialArt.size
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    val c = initialArt.pixels.getOrElse(y * n + x) { -1 }
+                    if (c in PixelPalette.indices) {
+                        val cx = Math.floorDiv(x, CHUNK_SIZE)
+                        val cy = Math.floorDiv(y, CHUNK_SIZE)
+                        val key = (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
+                        val chunk = map.getOrPut(key) { PixelChunk(cx, cy) }
+                        chunk.setPixel(Math.floorMod(x, CHUNK_SIZE), Math.floorMod(y, CHUNK_SIZE), c)
+                    }
+                }
             }
         }
-        mutableStateOf(map.toMap())
     }
+    var canvasVersion by remember { mutableIntStateOf(0) }
+    var isPinching by remember { mutableStateOf(false) }
+
     var selectedColorIdx by remember { mutableIntStateOf(2) } // Pink by default
     var tool by remember { mutableStateOf("draw") } // "draw", "erase", "pan"
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -114,7 +153,47 @@ fun PixelEditorDialog(
     var caption by remember { mutableStateOf("") }
     var isEphemeral by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf("Art") }
-    var undoStack by remember { mutableStateOf(listOf<Map<Pair<Int, Int>, Int>>()) }
+    var undoStack by remember { mutableStateOf(listOf<List<PixelChange>>()) }
+    val activeStrokeChanges = remember { mutableMapOf<Pair<Int, Int>, Int>() }
+
+    fun chunkKey(cx: Int, cy: Int): Long = (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
+
+    fun setCell(x: Int, y: Int, colorIdx: Int, recordUndo: Boolean): Boolean {
+        val cx = Math.floorDiv(x, CHUNK_SIZE)
+        val cy = Math.floorDiv(y, CHUNK_SIZE)
+        val lx = Math.floorMod(x, CHUNK_SIZE)
+        val ly = Math.floorMod(y, CHUNK_SIZE)
+        val key = chunkKey(cx, cy)
+        val existing = chunks[key]
+        if (colorIdx == -1 && existing == null) return false
+        val chunk = existing ?: PixelChunk(cx, cy).also { chunks[key] = it }
+        val old = chunk.getPixel(lx, ly)
+        if (old == colorIdx) return false
+        if (recordUndo) {
+            activeStrokeChanges.putIfAbsent(x to y, old)
+        }
+        chunk.setPixel(lx, ly, colorIdx)
+        return true
+    }
+
+    fun revertActiveStroke() {
+        if (activeStrokeChanges.isEmpty()) return
+        for ((coord, oldColor) in activeStrokeChanges) {
+            setCell(coord.first, coord.second, oldColor, recordUndo = false)
+        }
+        activeStrokeChanges.clear()
+        canvasVersion++
+    }
+
+    fun commitActiveStroke() {
+        if (activeStrokeChanges.isNotEmpty()) {
+            val delta = activeStrokeChanges.entries.map { (coord, oldColor) ->
+                PixelChange(coord.first, coord.second, oldColor)
+            }
+            undoStack = undoStack + listOf(delta)
+            activeStrokeChanges.clear()
+        }
+    }
 
     fun lineCells(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<Int, Int>> {
         val result = mutableListOf<Pair<Int, Int>>()
@@ -149,28 +228,32 @@ fun PixelEditorDialog(
         else -> 0     // 1x1 when zoomed in
     }
 
-    fun applyCells(cells: List<Pair<Int, Int>>, currentTool: String, colorIdx: Int) {
+    fun applyBrushAt(cx: Int, cy: Int, currentTool: String, colorIdx: Int): Boolean {
         val r = if (isBrushDynamic) brushRadiusForZoom(cellPx) else staticBrushRadius
-        val expanded = if (r == 0) {
-            cells
-        } else {
-            buildList {
-                for ((cx, cy) in cells) {
-                    for (dy in -r..r) {
-                        for (dx in -r..r) {
-                            add((cx + dx) to (cy + dy))
-                        }
-                    }
+        val targetColor = if (currentTool == "erase") -1 else colorIdx
+        var changed = false
+        for (dy in -r..r) {
+            val y = cy + dy
+            for (dx in -r..r) {
+                if (setCell(cx + dx, y, targetColor, recordUndo = true)) {
+                    changed = true
                 }
             }
         }
-        if (currentTool == "erase") {
-            val next = paintedCells - expanded.toSet()
-            if (next.size != paintedCells.size) paintedCells = next
-        } else {
-            val updates = expanded.associateWith { colorIdx }
-            paintedCells = paintedCells + updates
+        return changed
+    }
+
+    fun applyLine(from: Pair<Int, Int>, to: Pair<Int, Int>, currentTool: String, colorIdx: Int, skipFirst: Boolean) {
+        val cells = lineCells(from, to)
+        var changed = false
+        val startIdx = if (skipFirst && cells.size > 1) 1 else 0
+        for (i in startIdx until cells.size) {
+            val (x, y) = cells[i]
+            if (applyBrushAt(x, y, currentTool, colorIdx)) {
+                changed = true
+            }
         }
+        if (changed) canvasVersion++
     }
 
     val currentToolState = rememberUpdatedState(tool)
@@ -187,22 +270,56 @@ fun PixelEditorDialog(
     }
 
     fun exportPixelArt(): PixelArt {
-        if (paintedCells.isEmpty()) return PixelArt(16, List(256) { -1 })
-        val minX = paintedCells.keys.minOf { it.first }
-        val maxX = paintedCells.keys.maxOf { it.first }
-        val minY = paintedCells.keys.minOf { it.second }
-        val maxY = paintedCells.keys.maxOf { it.second }
+        var minX = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE
+        var minY = Int.MAX_VALUE
+        var maxY = Int.MIN_VALUE
+        var hasPixels = false
+
+        for (chunk in chunks.values) {
+            if (chunk.nonEmptyCount == 0) continue
+            val baseX = chunk.chunkX * CHUNK_SIZE
+            val baseY = chunk.chunkY * CHUNK_SIZE
+            for (ly in 0 until CHUNK_SIZE) {
+                val rowOff = ly * CHUNK_SIZE
+                for (lx in 0 until CHUNK_SIZE) {
+                    if (chunk.colorIndices[rowOff + lx] in PixelPalette.indices) {
+                        val wx = baseX + lx
+                        val wy = baseY + ly
+                        if (wx < minX) minX = wx
+                        if (wx > maxX) maxX = wx
+                        if (wy < minY) minY = wy
+                        if (wy > maxY) maxY = wy
+                        hasPixels = true
+                    }
+                }
+            }
+        }
+
+        if (!hasPixels) return PixelArt(16, List(256) { -1 })
         val w = maxX - minX + 1
         val h = maxY - minY + 1
         val side = maxOf(w, h, 8)
         val ox = (side - w) / 2
         val oy = (side - h) / 2
         val out = MutableList(side * side) { -1 }
-        paintedCells.forEach { (coord, colorIdx) ->
-            val px = coord.first - minX + ox
-            val py = coord.second - minY + oy
-            if (px in 0 until side && py in 0 until side) {
-                out[py * side + px] = colorIdx
+
+        for (chunk in chunks.values) {
+            if (chunk.nonEmptyCount == 0) continue
+            val baseX = chunk.chunkX * CHUNK_SIZE
+            val baseY = chunk.chunkY * CHUNK_SIZE
+            for (ly in 0 until CHUNK_SIZE) {
+                val rowOff = ly * CHUNK_SIZE
+                for (lx in 0 until CHUNK_SIZE) {
+                    val c = chunk.colorIndices[rowOff + lx]
+                    if (c in PixelPalette.indices) {
+                        val px = (baseX + lx) - minX + ox
+                        val py = (baseY + ly) - minY + oy
+                        if (px in 0 until side && py in 0 until side) {
+                            out[py * side + px] = c
+                        }
+                    }
+                }
             }
         }
         return PixelArt(side, out)
@@ -226,10 +343,14 @@ fun PixelEditorDialog(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
+                        if (isPinching) return@detectTapGestures
                         val t = currentToolState.value
                         if (t != "pan") {
-                            undoStack = undoStack + listOf(paintedCells)
-                            applyCells(listOf(cellAt(offset)), t, currentColorState.value)
+                            val cell = cellAt(offset)
+                            if (applyBrushAt(cell.first, cell.second, t, currentColorState.value)) {
+                                canvasVersion++
+                            }
+                            commitActiveStroke()
                         }
                     }
                 }
@@ -237,19 +358,34 @@ fun PixelEditorDialog(
                     var lastCell: Pair<Int, Int>? = null
                     detectDragGestures(
                         onDragStart = { startOffset ->
+                            if (isPinching) {
+                                lastCell = null
+                                return@detectDragGestures
+                            }
                             val t = currentToolState.value
                             if (t != "pan") {
-                                undoStack = undoStack + listOf(paintedCells)
                                 val cell = cellAt(startOffset)
                                 lastCell = cell
-                                applyCells(listOf(cell), t, currentColorState.value)
+                                if (applyBrushAt(cell.first, cell.second, t, currentColorState.value)) {
+                                    canvasVersion++
+                                }
                             } else {
                                 lastCell = null
                             }
                         },
-                        onDragEnd = { lastCell = null },
-                        onDragCancel = { lastCell = null },
+                        onDragEnd = {
+                            lastCell = null
+                            if (!isPinching) commitActiveStroke()
+                        },
+                        onDragCancel = {
+                            lastCell = null
+                            if (isPinching) revertActiveStroke() else commitActiveStroke()
+                        },
                         onDrag = { change, dragAmount ->
+                            if (isPinching) {
+                                lastCell = null
+                                return@detectDragGestures
+                            }
                             change.consume()
                             val t = currentToolState.value
                             if (t == "pan") {
@@ -257,9 +393,16 @@ fun PixelEditorDialog(
                             } else {
                                 val cell = cellAt(change.position)
                                 val prev = lastCell
-                                val strokeCells = if (prev != null) lineCells(prev, cell) else listOf(cell)
+                                if (prev != null) {
+                                    if (prev != cell) {
+                                        applyLine(prev, cell, t, currentColorState.value, skipFirst = true)
+                                    }
+                                } else {
+                                    if (applyBrushAt(cell.first, cell.second, t, currentColorState.value)) {
+                                        canvasVersion++
+                                    }
+                                }
                                 lastCell = cell
-                                applyCells(strokeCells, t, currentColorState.value)
                             }
                         }
                     )
@@ -270,6 +413,10 @@ fun PixelEditorDialog(
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.size >= 2) {
+                                if (!isPinching) {
+                                    isPinching = true
+                                    revertActiveStroke()
+                                }
                                 val p1 = pressed[0]
                                 val p2 = pressed[1]
                                 val prevDist = (p1.previousPosition - p2.previousPosition).getDistance()
@@ -284,24 +431,43 @@ fun PixelEditorDialog(
                                     cellPx = newCell
                                     pressed.forEach { it.consume() }
                                 }
+                            } else if (pressed.isEmpty() && isPinching) {
+                                isPinching = false
                             }
                         }
                     }
                 }
         ) {
+                // Read canvasVersion so bitmap updates trigger a redraw
+                @Suppress("UNUSED_VARIABLE")
+                val version = canvasVersion
+
                 val bufferPx = 100f
                 val startX = kotlin.math.floor((-panOffset.x - bufferPx) / cellPx).toInt()
                 val endX = kotlin.math.ceil((size.width - panOffset.x + bufferPx) / cellPx).toInt()
                 val startY = kotlin.math.floor((-panOffset.y - bufferPx) / cellPx).toInt()
                 val endY = kotlin.math.ceil((size.height - panOffset.y + bufferPx) / cellPx).toInt()
 
-                // Draw painted cells in view
-                paintedCells.forEach { (coord, colorIdx) ->
-                    if (coord.first in startX..endX && coord.second in startY..endY && colorIdx in PixelPalette.indices) {
-                        drawRect(
-                            color = PixelPalette[colorIdx],
-                            topLeft = Offset(coord.first * cellPx + panOffset.x, coord.second * cellPx + panOffset.y),
-                            size = Size(cellPx, cellPx)
+                // Draw only visible 64x64 chunks with nearest-neighbor scaling
+                val minChunkX = Math.floorDiv(startX, CHUNK_SIZE)
+                val maxChunkX = Math.floorDiv(endX, CHUNK_SIZE)
+                val minChunkY = Math.floorDiv(startY, CHUNK_SIZE)
+                val maxChunkY = Math.floorDiv(endY, CHUNK_SIZE)
+                val chunkPx = CHUNK_SIZE * cellPx
+
+                for (cy in minChunkY..maxChunkY) {
+                    for (cx in minChunkX..maxChunkX) {
+                        val chunk = chunks[chunkKey(cx, cy)] ?: continue
+                        if (chunk.nonEmptyCount == 0) continue
+                        val left = (cx * chunkPx + panOffset.x).toInt()
+                        val top = (cy * chunkPx + panOffset.y).toInt()
+                        val right = ((cx + 1) * chunkPx + panOffset.x).toInt()
+                        val bottom = ((cy + 1) * chunkPx + panOffset.y).toInt()
+                        drawImage(
+                            image = chunk.imageBitmap,
+                            dstOffset = IntOffset(left, top),
+                            dstSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
+                            filterQuality = FilterQuality.None
                         )
                     }
                 }
@@ -433,8 +599,12 @@ fun PixelEditorDialog(
                             .size(40.dp)
                             .clip(CircleShape)
                             .clickable(enabled = undoStack.isNotEmpty()) {
-                                paintedCells = undoStack.last()
+                                val lastStroke = undoStack.last()
                                 undoStack = undoStack.dropLast(1)
+                                for (change in lastStroke) {
+                                    setCell(change.x, change.y, change.oldColor, recordUndo = false)
+                                }
+                                canvasVersion++
                             },
                         contentAlignment = Alignment.Center
                     ) {

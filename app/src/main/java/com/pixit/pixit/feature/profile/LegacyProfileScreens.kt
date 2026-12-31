@@ -234,10 +234,12 @@ fun ConnectionsScreen(
     onUserClick: (String) -> Unit,
     onRemoveFriend: (String) -> Unit,
     username: String = "me",
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    showFriendsTab: Boolean = true
 ) {
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0: Followers, 1: Following, 2: Friends
-    val tabs = listOf("Followers", "Following", "Friends")
+    val maxTab = if (showFriendsTab) 2 else 1
+    var selectedTab by remember(initialTab, showFriendsTab) { mutableIntStateOf(initialTab.coerceIn(0, maxTab)) } // 0: Followers, 1: Following, 2: Friends
+    val tabs = if (showFriendsTab) listOf("Followers", "Following", "Friends") else listOf("Followers", "Following")
     val list = when (selectedTab) {
         0 -> followers
         1 -> following

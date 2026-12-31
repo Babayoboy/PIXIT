@@ -34,6 +34,15 @@ object ProfileRepository {
         row.toRemoteProfile()
     }.getOrNull()
 
+    suspend fun fetchProfileByUsername(username: String): RemoteProfile? = runCatching {
+        val row = supabase.from("profiles")
+            .select {
+                filter { eq("username", username) }
+            }
+            .decodeSingleOrNull<JsonObject>() ?: return null
+        row.toRemoteProfile()
+    }.getOrNull()
+
     suspend fun searchProfiles(query: String): List<RemoteProfile> = runCatching {
         val clean = query.trim().removePrefix("@")
         if (clean.isEmpty()) return emptyList()

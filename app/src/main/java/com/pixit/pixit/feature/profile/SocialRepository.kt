@@ -129,6 +129,21 @@ object SocialRepository {
         supabase.from("friend_requests").insert(payload)
     }
 
+    suspend fun fetchSentRequests(): List<String> = runCatching {
+        val myId = supabase.auth.currentUserOrNull()?.id ?: return emptyList()
+        val receiverIds = supabase.from("friend_requests")
+            .select {
+                filter {
+                    eq("sender_id", myId)
+                    eq("status", "pending")
+                }
+            }
+            .decodeList<JsonObject>()
+            .mapNotNull { it["receiver_id"]?.jsonPrimitive?.contentOrNull }
+        val idToName = getUsernamesByIds(receiverIds.toSet())
+        receiverIds.mapNotNull { idToName[it] }
+    }.getOrDefault(emptyList())
+
     suspend fun removeFriend(targetUsername: String): Result<Unit> = runCatching {
         val myId = supabase.auth.currentUserOrNull()?.id
             ?: throw IllegalStateException("Not signed in")
